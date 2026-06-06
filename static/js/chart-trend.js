@@ -1,2536 +1,3196 @@
-const COLORS = {
-  cee: "#2563eb",
-  china: "#f97316",
-  share: "#16a34a",
-  period1: "#2563eb",
-  period2: "#f97316",
-  highlight: "#16a34a",
-  muted: "#cbd5e1",
-  grid: "#e5e7eb",
-  text: "#0f172a",
-  subtext: "#64748b",
-  bg: "#f8fafc"
-};
+/**
+ * KSJ – Collaboration Trend Module
+ * Target container: <div id="trend-chart"></div>
+ * Framework: D3.js v7
+ *
+ * Replace the original static/js/chart-trend.js with this file.
+ */
+(function () {
+  'use strict';
 
-const COUNTRY_TYPE_COLORS = {
-  "核心合作国": "#2563eb",
-  "增长追赶国": "#16a34a",
-  "稳定增长国": "#f97316",
-  "长尾国家": "#cbd5e1"
-};
+  const MODULE_ID = 'ksj-trend-dashboard';
+  const TARGET_ID = 'trend-chart';
 
-const CEE_COUNTRIES = new Set([
-  "ALBANIA",
-  "BOSNIA & HERZEGOVINA",
-  "MACEDONIA",
-  "LATVIA",
-  "ESTONIA",
-  "BULGARIA",
-  "SLOVAKIA",
-  "CROATIA",
-  "SLOVENIA",
-  "SERBIA",
-  "ROMANIA",
-  "GREECE",
-  "CZECH REPUBLIC",
-  "POLAND",
-  "MONTENEGRO",
-  "HUNGARY"
-]);
+  const DATA_PATHS = {
+    area: ['area.csv', './area.csv', 'static/data/area.csv', './static/data/area.csv'],
+    country: ['country.csv', './country.csv', 'static/data/country.csv', './static/data/country.csv']
+  };
 
-let trendData = [];
-let countryData = [];
-let topNPeriod1 = [];
-let topNPeriod2 = [];
-let playTimer = null;
+  const CEE_COUNTRIES = [
+    { country: 'POLAND', cn: '波兰', iso3: 'POL' },
+    { country: 'CZECH REPUBLIC', cn: '捷克', iso3: 'CZE' },
+    { country: 'GREECE', cn: '希腊', iso3: 'GRC' },
+    { country: 'HUNGARY', cn: '匈牙利', iso3: 'HUN' },
+    { country: 'ROMANIA', cn: '罗马尼亚', iso3: 'ROU' },
+    { country: 'SERBIA', cn: '塞尔维亚', iso3: 'SRB' },
+    { country: 'SLOVENIA', cn: '斯洛文尼亚', iso3: 'SVN' },
+    { country: 'SLOVAKIA', cn: '斯洛伐克', iso3: 'SVK' },
+    { country: 'CROATIA', cn: '克罗地亚', iso3: 'HRV' },
+    { country: 'BULGARIA', cn: '保加利亚', iso3: 'BGR' },
+    { country: 'ESTONIA', cn: '爱沙尼亚', iso3: 'EST' },
+    { country: 'LATVIA', cn: '拉脱维亚', iso3: 'LVA' },
+    { country: 'MACEDONIA', cn: '马其顿', iso3: 'MKD' },
+    { country: 'MONTENEGRO', cn: '黑山', iso3: 'MNE' },
+    { country: 'BOSNIA & HERZEGOVINA', cn: '波黑', iso3: 'BIH' },
+    { country: 'ALBANIA', cn: '阿尔巴尼亚', iso3: 'ALB' },
+    { country: 'KOSOVO', cn: '科索沃', iso3: 'XKX' }
+  ];
 
-const state = {
-  scene: "trend",
+  const COUNTRY_META = new Map(CEE_COUNTRIES.map(d => [d.country, d]));
+  const COUNTRY_CN_TO_META = new Map(CEE_COUNTRIES.map(d => [d.cn, d]));
 
-  trendStartYear: 2011,
-  trendEndYear: 2020,
-  selectedYear: null,
-  showCee: true,
-  showChina: true,
-  showShare: true,
+  const fmt = {
+    int: d3.format(','),
+    pct: d3.format('.2f'),
+    pct1: d3.format('.1f'),
+    pct2: d3.format('.2f'),
+    growth: d3.format('+.0%'),
+    signedInt: d3.format('+,.0f')
+  };
 
-  countrySort: "period2",
-  countryFilter: "all",
-  selectedCountry: null,
-  searchText: "",
+  const state = {
+    root: null,
+    tooltip: null,
+    data: {
+      yearly: [],
+      countries: [],
+      stages: []
+    },
+    view: {
+      sortBy: 'p2',
+      stage: 'p2',
+      highlightMode: 'all',
+      selectedCountry: null,
+      hoveredCountry: null
+    },
+    resizeTimer: null,
+    ro: null
+  };
 
-  concentrationMode: "both",
-  focusMode: "main",
-  focusRank: 5,
-  selectedRank: null
-};
+  document.addEventListener('DOMContentLoaded', init);
 
-document.addEventListener("DOMContentLoaded", async function () {
-  const root = d3.select("#trend-chart");
+  async function init() {
+    const target = document.getElementById(TARGET_ID);
+    if (!target) return;
+    state.root = d3.select(target);
+    injectStyles();
+    injectSkeleton();
+    state.tooltip = d3.select('body').append('div').attr('class', 'ksj-tooltip');
 
-  root.html(renderStoryShell());
-
-  try {
-    const [areaRaw, countryRaw] = await Promise.all([
-      loadCsvWithEncoding("static/data/area.csv"),
-      loadCsvWithEncoding("static/data/country.csv")
-    ]);
-
-    trendData = prepareTrendData(areaRaw);
-    countryData = prepareCountryData(countryRaw);
-    topNPeriod1 = prepareTopNData("period1");
-    topNPeriod2 = prepareTopNData("period2");
-
-    if (!trendData.length) {
-      throw new Error("area.csv 没有读取到有效数据");
+    try {
+      const [areaRows, countryRows] = await Promise.all([
+        loadCsvFromCandidates(DATA_PATHS.area),
+        loadCsvFromCandidates(DATA_PATHS.country)
+      ]);
+      prepareData(areaRows, countryRows);
+      renderAll();
+      setupResize();
+    } catch (error) {
+      showLoadError(error);
     }
+  }
 
-    if (!countryData.length) {
-      throw new Error("country.csv 没有读取到有效数据");
-    }
+  function injectSkeleton() {
+    state.root.html(`
+      <div id="${MODULE_ID}" class="ksj-wrap">
+        <nav class="level mb-5 ksj-zyl-stats" id="ksj-hero-metrics"></nav>
 
-    initStoryInteractions();
-    initTrendControls();
-    initCountryControls();
-    initConcentrationControls();
+        <div class="box mb-5 ksj-zyl-box">
+          <div class="level mb-4">
+            <div class="level-left">
+              <div class="content mb-0">
+                <h3 class="title is-4 mb-1">整体趋势：合作规模与占比</h3>
+                <p class="subtitle is-6 has-text-grey mt-2">
+                  展示2011—2020年中国—中东欧合作论文量及其在中国国际合作中的占比变化。
+                </p>
+              </div>
+            </div>
+          </div>
 
-    updateAllViews();
+          <div class="columns is-desktop">
+            <div class="column is-three-quarters">
+              <div class="ksj-chart-surface macro-large" id="ksj-macro-chart"></div>
+            </div>
+            <div class="column">
+              <div class="box ksj-zyl-side-card" id="ksj-macro-card">
+                <p class="heading mb-2">年度指标</p>
+                <p class="has-text-grey is-size-7">悬停年份可查看合作量、合作占比及基期变化。</p>
+              </div>
+            </div>
+          </div>
 
-    window.addEventListener("resize", function () {
-      updateAllViews();
-    });
-  } catch (error) {
-    console.error(error);
-    d3.select("#story-error").html(`
-      <p style="color:#dc2626;margin:16px 0;">
-        数据读取或绘图失败，请打开 Console 查看具体报错。
-      </p>
+          <div id="ksj-proportion-strip"></div>
+        </div>
+
+        <div class="box mb-5 ksj-zyl-box">
+          <div class="level mb-4">
+            <div class="level-left">
+              <div class="content mb-0">
+                <h3 class="title is-4 mb-1">国家结构：阶段排名与增量</h3>
+                <p class="subtitle is-6 has-text-grey mt-2">
+                  比较两个阶段的国家排名、位次变化和新增合作量。
+                </p>
+              </div>
+            </div>
+            <div class="level-right">
+              <div class="buttons has-addons mb-0 ksj-toolbar" id="ksj-rank-toolbar">
+                <button class="button is-small ksj-pill is-light" data-focus="core">核心</button>
+                <button class="button is-small ksj-pill is-light" data-focus="chaser">追赶</button>
+                <button class="button is-small ksj-pill is-light" data-focus="tail">长尾</button>
+                <button class="button is-small ksj-pill is-link active" data-focus="all">全部</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="columns is-desktop">
+            <div class="column is-three-quarters">
+              <div class="ksj-chart-surface tall" id="ksj-rank-flow"></div>
+              <div class="notification is-light mt-3 ksj-zyl-note">
+                <b>阅读说明：</b>左侧为2011—2015排名，右侧为2016—2020排名；连线越粗，新增合作量越大。
+              </div>
+            </div>
+            <div class="column">
+              <div class="box ksj-zyl-side-card" id="ksj-selected-card">
+                <p class="heading mb-2">国家结构</p>
+                <p class="has-text-grey is-size-7">悬停或点击国家可查看阶段合作量、排名变化、增长率和结构类型。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="box mb-5 ksj-zyl-box">
+          <div class="level mb-4">
+            <div class="level-left">
+              <div class="content mb-0">
+                <h3 class="title is-4 mb-1">国家均衡：份额与集中度</h3>
+                <p class="subtitle is-6 has-text-grey mt-2">
+                  气泡表示阶段合作量，Lorenz曲线表示累积分布，用于判断合作集中度。
+                </p>
+              </div>
+            </div>
+            <div class="level-right">
+              <div class="buttons has-addons mb-0 ksj-toolbar" id="ksj-balance-toolbar">
+                <button class="button is-small ksj-pill is-link active" data-stage="p2">2016–2020</button>
+                <button class="button is-small ksj-pill is-light" data-stage="p1">2011–2015</button>
+                <button class="button is-small ksj-pill is-light" data-focus="top3">Top3</button>
+                <button class="button is-small ksj-pill is-light" data-focus="top5">Top5</button>
+                <button class="button is-small ksj-pill is-light active" data-focus="all">全部</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="notification is-light ksj-link-bridge-card" id="ksj-balance-link-card">
+            <p class="heading mb-2">联动说明</p>
+            <p class="has-text-grey is-size-7 mb-0">
+              选择Top3、Top5或悬停国家后，气泡图、Lorenz曲线和贡献条同步高亮。
+            </p>
+          </div>
+
+          <div class="columns is-desktop ksj-balance-pair">
+            <div class="column">
+              <div class="ksj-chart-surface balance-large" id="ksj-bubble-map"></div>
+            </div>
+            <div class="column">
+              <div class="ksj-chart-surface lorenz-large compact" id="ksj-lorenz-chart"></div>
+            </div>
+          </div>
+
+
+          <div class="notification is-info is-light mt-3" id="ksj-conclusion"></div>
+        </div>
+      </div>
     `);
   }
-});
 
-async function loadCsvWithEncoding(path) {
-  const response = await fetch(path);
 
-  if (!response.ok) {
-    throw new Error(`无法读取文件：${path}`);
-  }
-
-  const buffer = await response.arrayBuffer();
-  let text = new TextDecoder("utf-8").decode(buffer);
-
-  if (text.includes("�")) {
-    text = new TextDecoder("gbk").decode(buffer);
-  }
-
-  return d3.csvParse(text);
-}
-
-function cleanNumber(value) {
-  return Number(String(value).replace(/,/g, "").trim());
-}
-
-function renderStoryShell() {
-  return `
-    <style>
-      .story-dashboard {
-        max-width: 1440px;
-        margin: 0 auto;
-        padding: 20px 24px 48px 24px;
+  function injectStyles() {
+    if (document.getElementById('ksj-trend-style')) return;
+    const css = `
+      #trend-chart,
+      #${MODULE_ID} {
+        width: 100%;
+        position: relative;
+        font-family: Inter, "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+        color: #172033;
       }
 
-      .story-layout {
+      #${MODULE_ID} * {
+        box-sizing: border-box;
+      }
+
+      .ksj-wrap {
+        --ink: #172033;
+        --muted: #6b778d;
+        --soft: #eef5fb;
+        --line: #d9e4ef;
+        --blue: #5b8def;
+        --blue-dark: #315cba;
+        --orange: #f2a65a;
+        --orange-dark: #d97706;
+        --green: #6abf8f;
+        --red: #e76f6f;
+        --purple: #8c7ae6;
+        --paper: rgba(255, 255, 255, 0.92);
+        --shadow: 0 18px 45px rgba(31, 47, 70, 0.12);
+        width: 100%;
+      }
+
+      .ksj-hero-card {
         display: grid;
-        grid-template-columns: 330px minmax(0, 1fr);
-        gap: 24px;
+        grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.85fr);
+        gap: 20px;
+        padding: 26px;
+        margin: 0 0 22px;
+        border: 1px solid rgba(91, 141, 239, 0.18);
+        border-radius: 24px;
+        background:
+          radial-gradient(circle at 10% 10%, rgba(91,141,239,.16), transparent 28%),
+          radial-gradient(circle at 95% 5%, rgba(242,166,90,.16), transparent 25%),
+          linear-gradient(135deg, #f8fbff 0%, #ffffff 58%, #fffaf4 100%);
+        box-shadow: var(--shadow);
+      }
+
+      .ksj-eyebrow {
+        letter-spacing: .08em;
+        text-transform: uppercase;
+        color: var(--blue-dark);
+        font-size: 12px;
+        font-weight: 800;
+        margin-bottom: 8px;
+      }
+
+      .ksj-hero-card h2 {
+        font-size: clamp(1.8rem, 2.6vw, 2.45rem);
+        line-height: 1.12;
+        margin: 0 0 12px;
+        color: var(--ink);
+        font-weight: 850;
+      }
+
+      .ksj-hero-card p,
+      .ksj-viz-card p,
+      .ksj-panel-copy,
+      .ksj-definition-box p {
+        color: var(--muted);
+        line-height: 1.72;
+      }
+
+      .ksj-hero-metrics {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+      }
+
+      .ksj-metric {
+        min-height: 102px;
+        padding: 15px;
+        border-radius: 18px;
+        background: rgba(255, 255, 255, 0.78);
+        border: 1px solid rgba(217, 228, 239, .9);
+        box-shadow: 0 8px 20px rgba(31, 47, 70, .07);
+      }
+
+      .ksj-metric-label {
+        font-size: 12px;
+        color: var(--muted);
+        font-weight: 750;
+        margin-bottom: 7px;
+      }
+
+      .ksj-metric-value {
+        font-size: 1.5rem;
+        font-weight: 850;
+        color: var(--ink);
+      }
+
+      .ksj-metric-foot {
+        margin-top: 5px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .ksj-story-grid {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 22px;
         align-items: start;
       }
 
-      .story-sidebar {
+      .ksj-story-grid.no-sidebar {
+        grid-template-columns: 1fr;
+      }
+
+      .ksj-main-panel.full-width {
+        width: 100%;
+      }
+
+      .ksj-insight-panel {
         position: sticky;
         top: 18px;
-        border: 1px solid #e5e7eb;
-        border-radius: 20px;
-        background: #ffffff;
-        box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
-        overflow: hidden;
+        padding: 18px;
+        border-radius: 22px;
+        border: 1px solid var(--line);
+        background: rgba(255, 255, 255, .92);
+        box-shadow: 0 14px 32px rgba(31, 47, 70, .09);
       }
 
-      .story-sidebar-header {
-        padding: 20px 20px 14px 20px;
-        border-bottom: 1px solid #e5e7eb;
-        background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+      .ksj-panel-title {
+        font-size: 1.05rem;
+        color: var(--ink);
+        font-weight: 850;
+        margin-bottom: 9px;
       }
 
-      .story-sidebar-title {
-        margin: 0 0 8px 0;
-        font-size: 22px;
-        line-height: 1.35;
-        font-weight: 800;
-        color: #0f172a;
+      .ksj-definition-box,
+      .ksj-selected-card {
+        margin-top: 14px;
+        padding: 14px;
+        border: 1px solid rgba(217,228,239,.95);
+        border-radius: 16px;
+        background: linear-gradient(180deg, #fbfdff 0%, #fff 100%);
       }
 
-      .story-sidebar-subtitle {
-        margin: 0;
+      .ksj-mini-title {
         font-size: 13px;
-        color: #64748b;
-        line-height: 1.7;
+        color: var(--ink);
+        font-weight: 850;
+        margin-bottom: 8px;
       }
 
-      .story-step-list {
-        padding: 12px;
+      .ksj-muted {
+        color: var(--muted);
+        font-size: 13px;
+        line-height: 1.6;
       }
 
-      .story-step {
-        display: grid;
-        grid-template-columns: 28px 1fr;
-        gap: 10px;
-        padding: 14px 12px;
-        border: 1px solid transparent;
-        border-radius: 14px;
-        cursor: pointer;
-        transition: all 0.2s ease;
+      .ksj-country-name {
+        font-size: 1.25rem;
+        font-weight: 900;
+        color: var(--ink);
+        margin-bottom: 4px;
       }
 
-      .story-step:hover {
-        background: #f8fafc;
-        border-color: #e5e7eb;
-      }
-
-      .story-step.active {
-        background: #eff6ff;
-        border-color: #93c5fd;
-      }
-
-      .story-step-number {
-        width: 26px;
-        height: 26px;
+      .ksj-country-type {
+        display: inline-flex;
+        padding: 4px 9px;
         border-radius: 999px;
-        background: #e5e7eb;
-        color: #475569;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 13px;
-        font-weight: 750;
-      }
-
-      .story-step.active .story-step-number {
-        background: #2563eb;
-        color: #ffffff;
-      }
-
-      .story-step-title {
-        font-size: 15px;
-        font-weight: 750;
-        color: #0f172a;
-        margin-bottom: 5px;
-      }
-
-      .story-step-text {
-        font-size: 13px;
-        color: #64748b;
-        line-height: 1.55;
-      }
-
-      .story-mini-note {
-        padding: 14px 18px 18px 18px;
-        border-top: 1px solid #e5e7eb;
+        background: #eef5ff;
+        color: var(--blue-dark);
         font-size: 12px;
-        line-height: 1.7;
-        color: #64748b;
-        background: #f8fafc;
+        font-weight: 800;
+        margin-bottom: 8px;
       }
 
-      .story-main {
+      .ksj-country-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        margin-top: 10px;
+      }
+
+      .ksj-country-stat {
+        padding: 9px;
+        border-radius: 13px;
+        background: #f7fafc;
+        border: 1px solid rgba(217,228,239,.8);
+      }
+
+      .ksj-country-stat span {
+        display: block;
+        color: var(--muted);
+        font-size: 11px;
+        margin-bottom: 2px;
+      }
+
+      .ksj-country-stat b {
+        font-size: 14px;
+        color: var(--ink);
+      }
+
+      .ksj-main-panel {
         min-width: 0;
       }
 
-      .story-hero {
-        padding: 24px 26px;
-        border: 1px solid #e5e7eb;
-        border-radius: 20px;
-        background: #ffffff;
-        box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
-        margin-bottom: 20px;
+      .ksj-viz-card {
+        margin-bottom: 24px;
+        padding: 26px;
+        border-radius: 24px;
+        border: 1px solid rgba(217, 228, 239, .95);
+        background: var(--paper);
+        box-shadow: 0 16px 38px rgba(31, 47, 70, .08);
       }
 
-      .story-hero-title {
-        margin: 0 0 8px 0;
-        font-size: 28px;
-        font-weight: 850;
-        color: #0f172a;
-        letter-spacing: -0.03em;
-      }
-
-      .story-hero-subtitle {
-        margin: 0;
-        max-width: 950px;
-        font-size: 14px;
-        color: #64748b;
-        line-height: 1.8;
-      }
-
-      .story-hud {
+      .ksj-card-header {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
-        gap: 12px;
-        margin-top: 20px;
+        grid-template-columns: minmax(0, 1fr) minmax(180px, 260px);
+        gap: 18px;
+        align-items: start;
+        margin-bottom: 12px;
       }
 
-      .story-hud-card {
-        padding: 14px 16px;
-        border: 1px solid #e5e7eb;
-        border-radius: 14px;
-        background: linear-gradient(180deg, #f8fafc 0%, #ffffff 100%);
+      .ksj-card-header.compact {
+        display: block;
       }
 
-      .story-hud-label {
-        font-size: 12px;
-        color: #64748b;
-        margin-bottom: 6px;
-      }
-
-      .story-hud-value {
-        font-size: 22px;
-        font-weight: 820;
-        color: #0f172a;
-      }
-
-      .story-hud-note {
-        margin-top: 4px;
-        font-size: 12px;
-        color: #94a3b8;
-      }
-
-      .story-insight {
-        margin-top: 16px;
-        padding: 13px 15px;
-        border-left: 4px solid #2563eb;
-        border-radius: 12px;
-        background: #f8fafc;
-        color: #475569;
-        font-size: 14px;
-        line-height: 1.8;
-      }
-
-      .chart-panel {
-        padding: 24px 26px;
-        border: 1px solid #e5e7eb;
-        border-radius: 20px;
-        background: #ffffff;
-        box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
-        margin-bottom: 22px;
-        transition: all 0.25s ease;
-      }
-
-      .chart-panel.dimmed {
-        opacity: 0.42;
-      }
-
-      .chart-panel.focused {
-        border-color: #93c5fd;
-        box-shadow: 0 14px 35px rgba(37, 99, 235, 0.13);
-      }
-
-      .panel-title-row {
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        gap: 20px;
-        margin-bottom: 16px;
-      }
-
-      .panel-title {
-        margin: 0 0 8px 0;
-        font-size: 22px;
-        font-weight: 800;
-        color: #0f172a;
-      }
-
-      .panel-subtitle {
-        margin: 0;
-        font-size: 13px;
-        color: #64748b;
-        line-height: 1.75;
-        max-width: 820px;
-      }
-
-      .control-block {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-        align-items: flex-end;
-        min-width: 280px;
-      }
-
-      .control-row {
-        display: flex;
-        gap: 8px;
-        flex-wrap: wrap;
-        justify-content: flex-end;
-        align-items: center;
-      }
-
-      .control-row span {
-        font-size: 12px;
-        color: #64748b;
-      }
-
-      .control-row button,
-      .control-row select {
-        height: 33px;
-        padding: 0 11px;
-        border: 1px solid #dbe3ef;
-        border-radius: 999px;
-        background: #ffffff;
-        color: #334155;
-        font-size: 12px;
-        cursor: pointer;
-        transition: all 0.2s ease;
-      }
-
-      .control-row button:hover,
-      .control-row select:hover {
-        background: #f8fafc;
-      }
-
-      .control-row button.active {
-        background: #2563eb;
-        border-color: #2563eb;
-        color: #ffffff;
-        font-weight: 700;
-      }
-
-      .control-row input[type="text"] {
-        height: 33px;
-        width: 180px;
-        padding: 0 12px;
-        border: 1px solid #dbe3ef;
-        border-radius: 999px;
-        color: #334155;
-        font-size: 12px;
-        outline: none;
-      }
-
-      .control-row input[type="text"]:focus {
-        border-color: #2563eb;
-        box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
-      }
-
-      .slider-row {
-        display: grid;
-        grid-template-columns: 44px minmax(120px, 220px) 54px;
-        gap: 8px;
-        align-items: center;
-      }
-
-      .slider-row span {
-        font-size: 12px;
-        color: #64748b;
-      }
-
-      .slider-row strong {
-        font-size: 12px;
-        color: #0f172a;
-        text-align: right;
-      }
-
-      #topn-slider {
-        width: 100%;
-        accent-color: #2563eb;
-      }
-
-      .inline-legend {
-        display: flex;
-        gap: 10px;
-        flex-wrap: wrap;
-        align-items: center;
-        margin: 8px 0 14px 0;
-      }
-
-      .legend-item {
-        display: flex;
-        align-items: center;
-        gap: 7px;
-        padding: 6px 10px;
-        border: 1px solid #e5e7eb;
-        border-radius: 999px;
-        background: #f8fafc;
-        font-size: 12px;
-        color: #475569;
-        cursor: pointer;
-        user-select: none;
-      }
-
-      .legend-line {
-        width: 22px;
-        height: 3px;
-        border-radius: 999px;
-      }
-
-      .story-tooltip {
-        position: absolute;
-        padding: 12px 14px;
-        border: 1px solid #e5e7eb;
-        border-radius: 12px;
-        background: rgba(255, 255, 255, 0.97);
-        box-shadow: 0 10px 30px rgba(15, 23, 42, 0.15);
-        font-size: 13px;
-        line-height: 1.7;
-        color: #0f172a;
-        pointer-events: none;
-        opacity: 0;
-        z-index: 9999;
-      }
-
-      .linked-chip {
+      .ksj-question-tag {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        padding: 5px 9px;
+        padding: 5px 10px;
         border-radius: 999px;
-        background: #ecfdf5;
-        color: #166534;
+        background: #eef5ff;
+        color: var(--blue-dark);
         font-size: 12px;
-        font-weight: 700;
+        font-weight: 850;
+        margin-bottom: 8px;
       }
 
-      .small-table {
+      .ksj-viz-card h3 {
+        margin: 0 0 6px;
+        color: var(--ink);
+        font-size: clamp(1.2rem, 1.8vw, 1.55rem);
+        font-weight: 850;
+      }
+
+      .ksj-viz-card p {
+        margin: 0;
+        font-size: 14px;
+      }
+
+      .ksj-chart-note {
+        padding: 13px 14px;
+        border-left: 4px solid var(--orange);
+        border-radius: 14px;
+        background: #fff8ec;
+        color: #6f4b1a;
+        font-size: 13px;
+        line-height: 1.55;
+      }
+
+      .ksj-chart-surface {
+        position: relative;
         width: 100%;
-        border-collapse: collapse;
-        font-size: 12px;
-        color: #475569;
+        min-height: 340px;
+        border-radius: 18px;
+        background:
+          linear-gradient(180deg, rgba(248,250,252,.92), rgba(255,255,255,.98));
+        border: 1px solid rgba(217, 228, 239, .82);
+        overflow: hidden;
       }
 
-      .small-table th,
-      .small-table td {
-        padding: 8px 6px;
-        border-bottom: 1px solid #e5e7eb;
-        text-align: left;
+      .ksj-chart-surface.tall {
+        min-height: 780px;
       }
 
-      .small-table th {
-        color: #64748b;
-        font-weight: 700;
+      .ksj-chart-surface.balance-large {
+        min-height: 520px;
       }
 
-      .small-table tr {
-        cursor: pointer;
+      .ksj-chart-surface svg {
+        display: block;
+        width: 100%;
+        height: auto;
       }
 
-      .small-table tr:hover {
-        background: #f8fafc;
-      }
-
-      .small-table tr.active {
-        background: #eff6ff;
-      }
-
-      #story-error {
+      .ksj-heat-strip {
         margin-top: 12px;
       }
 
-      @media (max-width: 980px) {
-        .story-layout {
+      .ksj-heat-grid {
+        display: grid;
+        grid-template-columns: repeat(10, minmax(0, 1fr));
+        gap: 6px;
+      }
+
+      .ksj-heat-cell {
+        position: relative;
+        padding: 9px 8px;
+        border-radius: 12px;
+        border: 1px solid rgba(217,228,239,.8);
+        min-height: 60px;
+        cursor: pointer;
+        transition: transform .18s ease, box-shadow .18s ease;
+      }
+
+      .ksj-heat-cell:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 10px 22px rgba(31,47,70,.12);
+      }
+
+      .ksj-heat-year {
+        font-size: 11px;
+        color: rgba(23,32,51,.68);
+        font-weight: 800;
+      }
+
+      .ksj-heat-value {
+        margin-top: 3px;
+        font-size: 15px;
+        color: var(--ink);
+        font-weight: 900;
+      }
+
+      .ksj-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        padding: 12px;
+        margin: 12px 0;
+        border-radius: 16px;
+        background: #f6f9fd;
+        border: 1px solid rgba(217,228,239,.9);
+      }
+
+      .ksj-toolbar-label {
+        font-size: 13px;
+        color: var(--muted);
+        font-weight: 800;
+        margin-right: 2px;
+      }
+
+      .ksj-toolbar-spacer {
+        flex: 1 1 18px;
+      }
+
+      .ksj-pill {
+        appearance: none;
+        border: 1px solid rgba(91,141,239,.28);
+        background: #fff;
+        color: #315cba;
+        font-weight: 800;
+        font-size: 13px;
+        padding: 8px 12px;
+        border-radius: 999px;
+        cursor: pointer;
+        transition: transform .18s ease, background .18s ease, box-shadow .18s ease, color .18s ease;
+      }
+
+      .ksj-pill:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 8px 16px rgba(31,47,70,.1);
+      }
+
+      .ksj-pill.active {
+        background: var(--blue);
+        color: white;
+        box-shadow: 0 10px 20px rgba(91,141,239,.25);
+      }
+
+      .ksj-pill.ghost {
+        color: #52606f;
+        border-color: rgba(107,119,141,.28);
+      }
+
+      .ksj-pill.ghost.active {
+        background: #172033;
+        color: #fff;
+      }
+
+      .ksj-balance-grid {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 16px;
+      }
+
+      .ksj-balance-grid.wide {
+        grid-template-columns: 1fr;
+      }
+
+      .ksj-conclusion {
+        margin-top: 12px;
+        padding: 14px 16px;
+        border-radius: 18px;
+        background: linear-gradient(135deg, #f2f8ff, #fff8ee);
+        border: 1px solid rgba(217, 228, 239, .95);
+        color: var(--ink);
+        line-height: 1.65;
+      }
+
+      .ksj-conclusion b {
+        color: var(--blue-dark);
+      }
+
+      .ksj-axis text {
+        fill: #738097;
+        font-size: 11px;
+      }
+
+      .ksj-axis path,
+      .ksj-axis line {
+        stroke: rgba(115,128,151,.22);
+      }
+
+      .ksj-grid line {
+        stroke: rgba(115,128,151,.16);
+        stroke-dasharray: 3 5;
+      }
+
+      .ksj-grid path {
+        display: none;
+      }
+
+      .ksj-tooltip {
+        position: fixed;
+        pointer-events: none;
+        z-index: 99999;
+        opacity: 0;
+        transform: translate(-50%, calc(-100% - 14px));
+        max-width: 310px;
+        padding: 12px 13px;
+        border-radius: 14px;
+        background: rgba(23, 32, 51, .95);
+        color: #f8fafc;
+        box-shadow: 0 18px 42px rgba(2,6,23,.26);
+        font-size: 13px;
+        line-height: 1.55;
+        transition: opacity .12s ease;
+      }
+
+      .ksj-tooltip-title {
+        font-size: 14px;
+        font-weight: 900;
+        margin-bottom: 5px;
+      }
+
+      .ksj-tooltip-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        white-space: nowrap;
+      }
+
+      .ksj-tooltip-row span:first-child {
+        color: #cbd5e1;
+      }
+
+      .ksj-ribbon,
+      .ksj-bubble,
+      .ksj-country-node,
+      .ksj-radial-arc {
+        cursor: pointer;
+        transition: opacity .18s ease, filter .18s ease, stroke-width .18s ease;
+      }
+
+      .ksj-dim {
+        opacity: .28 !important;
+      }
+
+      .ksj-focus-hit {
+        opacity: 1 !important;
+      }
+
+      .ksj-bubble-node.ksj-focus-hit .ksj-bubble {
+        stroke: #f59e0b;
+        stroke-width: 4.4px;
+        filter: drop-shadow(0 10px 18px rgba(245,158,11,.28));
+      }
+
+      .ksj-ribbon.ksj-focus-hit {
+        stroke-opacity: 1 !important;
+        filter: drop-shadow(0 6px 14px rgba(37,99,235,.18));
+      }
+
+      .ksj-country-node.ksj-focus-hit circle,
+      .ksj-growth-badge.ksj-focus-hit rect,
+      .ksj-lorenz-country-dot.ksj-focus-hit,
+      .ksj-lorenz-segment.ksj-focus-hit {
+        opacity: 1 !important;
+        stroke: #f59e0b !important;
+        stroke-width: 3px !important;
+      }
+
+      .ksj-small-label.ksj-focus-hit,
+      .ksj-strip-label.ksj-focus-hit {
+        fill: #172033 !important;
+        font-weight: 950 !important;
+      }
+
+      .ksj-emphasis {
+        opacity: 1 !important;
+      }
+
+      .ksj-bubble-node.ksj-emphasis .ksj-bubble {
+        stroke: #f59e0b;
+        stroke-width: 5px;
+        filter: drop-shadow(0 0 0 rgba(245,158,11,.0)) drop-shadow(0 12px 20px rgba(245,158,11,.28));
+      }
+
+      .ksj-bubble-node.ksj-dim .ksj-bubble,
+      .ksj-lorenz-country-dot.ksj-dim,
+      .ksj-lorenz-segment.ksj-dim {
+        opacity: .18 !important;
+      }
+
+      .ksj-lorenz-country-dot.ksj-emphasis {
+        stroke: #f59e0b;
+        stroke-width: 3.6;
+        filter: drop-shadow(0 8px 18px rgba(245,158,11,.35));
+      }
+
+      .ksj-lorenz-segment.ksj-emphasis {
+        stroke: #172033;
+        stroke-width: 2.6;
+      }
+
+      .ksj-bubble-node.ksj-emphasis .ksj-label,
+      .ksj-bubble-node.ksj-emphasis .ksj-small-label,
+      .ksj-strip-label.ksj-emphasis {
+        fill: #172033;
+        font-weight: 950;
+      }
+
+      .ksj-label {
+        pointer-events: none;
+        fill: #172033;
+        font-weight: 850;
+      }
+
+      .ksj-small-label {
+        pointer-events: none;
+        fill: #334155;
+        font-size: 12.5px;
+      }
+
+      .ksj-empty {
+        padding: 24px;
+        color: #64748b;
+      }
+
+
+
+      .ksj-explain-strip {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+        margin-top: 12px;
+      }
+
+      .ksj-explain-chip {
+        padding: 10px 12px;
+        border-radius: 14px;
+        background: #f8fbff;
+        border: 1px solid rgba(217,228,239,.9);
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.55;
+      }
+
+      .ksj-explain-chip b {
+        display: block;
+        color: var(--ink);
+        font-size: 13px;
+        margin-bottom: 2px;
+      }
+
+      .ksj-growth-bar-bg {
+        stroke: rgba(203, 213, 225, .7);
+        stroke-width: 8;
+        stroke-linecap: round;
+      }
+
+      .ksj-growth-bar {
+        stroke-width: 8;
+        stroke-linecap: round;
+      }
+
+      .ksj-bubble-node:hover .ksj-bubble,
+      .ksj-country-node:hover circle {
+        stroke-width: 3.6;
+        fill-opacity: .96;
+      }
+
+      .ksj-emphasis {
+        opacity: 1 !important;
+      }
+
+
+
+      .ksj-macro-layout,
+      .ksj-rank-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 310px;
+        gap: 16px;
+        align-items: stretch;
+      }
+
+      .ksj-balance-stack {
+        display: grid;
+        gap: 16px;
+      }
+
+      .ksj-balance-pair {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 16px;
+        align-items: stretch;
+      }
+
+      .ksj-balance-card-row {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+      }
+
+      .ksj-link-bridge-card {
+        padding: 14px 16px;
+        border-radius: 18px;
+        border: 1px solid rgba(217,228,239,.95);
+        background: linear-gradient(135deg, #f8fbff 0%, #fffaf2 100%);
+        box-shadow: 0 8px 20px rgba(31,47,70,.06);
+      }
+
+      .ksj-link-bridge-card 
+      .ksj-link-bridge-card {
+        border-left: 4px solid #f59e0b;
+        background: #fffaf0;
+        border: 1px solid #fde7c2;
+        box-shadow: none;
+      }
+
+      .ksj-link-bullets {
+        margin-top: 12px;
+        background: #ffffff;
+      }
+
+      .ksj-link-grid {
+        margin-top: 10px;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .ksj-link-mini-stat {
+        padding: 10px 12px;
+        border-radius: 14px;
+        background: rgba(255,255,255,.88);
+        border: 1px solid rgba(217,228,239,.85);
+      }
+
+      .ksj-link-mini-stat span {
+        display: block;
+        font-size: 11px;
+        color: var(--muted);
+        font-weight: 800;
+        margin-bottom: 4px;
+      }
+
+      .ksj-link-mini-stat b {
+        display: block;
+        font-size: 14px;
+        color: var(--ink);
+        font-weight: 900;
+      }
+
+      .ksj-chart-surface.macro-large {
+        min-height: 620px;
+      }
+
+      .ksj-chart-surface.balance-large {
+        min-height: 680px;
+      }
+
+      .ksj-chart-surface.lorenz-large {
+        min-height: 680px;
+      }
+
+      .ksj-chart-info-card,
+      .ksj-selected-card,
+      .ksj-side-selected {
+        margin-top: 0;
+        padding: 15px;
+        min-height: 250px;
+        align-self: stretch;
+        border-radius: 18px;
+        border: 1px solid rgba(217,228,239,.95);
+        background:
+          radial-gradient(circle at 85% 0%, rgba(91,141,239,.14), transparent 34%),
+          linear-gradient(180deg, #fbfdff 0%, #ffffff 100%);
+        box-shadow: 0 10px 24px rgba(31,47,70,.07);
+      }
+
+      .ksj-side-selected {
+        position: sticky;
+        top: 14px;
+        height: fit-content;
+      }
+
+      .ksj-card-big-value {
+        font-size: 2.05rem;
+        color: var(--blue-dark);
+        font-weight: 950;
+        line-height: 1.1;
+        margin: 8px 0 3px;
+      }
+
+      .ksj-card-formula {
+        margin-top: 12px;
+        padding: 11px 12px;
+        border-radius: 14px;
+        background: #eef6ff;
+        border: 1px solid rgba(91,141,239,.18);
+        color: #315cba;
+        font-size: 12px;
+        line-height: 1.55;
+        font-weight: 760;
+      }
+
+
+      .ksj-bullet-panel {
+        margin-top: 14px;
+        padding: 14px 16px;
+        border-radius: 14px;
+        background: #f8fbff;
+        border: 1px solid rgba(91,141,239,.16);
+      }
+
+      .ksj-bullet-title {
+        font-size: 12px;
+        font-weight: 820;
+        color: #315cba;
+        margin-bottom: 8px;
+      }
+
+      .ksj-bullet-list {
+        margin: 0;
+        padding-left: 18px;
+        color: #52627a;
+        font-size: 12.5px;
+        line-height: 1.8;
+      }
+
+      .ksj-bullet-list li + li {
+        margin-top: 6px;
+      }
+
+
+      .ksj-explain-box {
+        margin-top: 12px;
+        padding: 12px 14px;
+        border-radius: 8px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        color: #475569;
+        font-size: 12px;
+        line-height: 1.65;
+      }
+
+      .ksj-explain-title {
+        margin-bottom: 6px;
+        color: #1e293b;
+        font-size: 12px;
+        font-weight: 750;
+      }
+
+      .ksj-explain-box p {
+        margin: 0 0 6px 0;
+      }
+
+      .ksj-explain-box p:last-child {
+        margin-bottom: 0;
+      }
+
+      .ksj-formula-steps {
+        margin-top: 12px;
+        display: grid;
+        gap: 8px;
+      }
+
+      .ksj-formula-row {
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: #fff7ed;
+        border: 1px solid #fed7aa;
+      }
+
+      .ksj-formula-row span {
+        display: block;
+        margin-bottom: 4px;
+        color: #9a3412;
+        font-size: 11px;
+        font-weight: 700;
+      }
+
+      .ksj-formula-row b {
+        display: block;
+        color: #1e293b;
+        font-size: 12px;
+        line-height: 1.55;
+      }
+
+      .ksj-mini-surface {
+        position: relative;
+        min-height: 430px;
+        border-radius: 18px;
+        background: linear-gradient(180deg, rgba(248,250,252,.94), rgba(255,255,255,.98));
+        border: 1px solid rgba(217, 228, 239, .86);
+        overflow: hidden;
+      }
+
+      .ksj-mini-surface svg {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+
+      .ksj-mini-caption {
+        margin-top: 9px;
+        padding: 9px 11px;
+        border-radius: 13px;
+        background: #f4f8ff;
+        border: 1px solid rgba(217,228,239,.85);
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.55;
+      }
+
+      .ksj-growth-side-panel .panel-bg {
+        fill: rgba(248, 251, 255, .92);
+        stroke: rgba(217, 228, 239, .9);
+      }
+
+      .ksj-growth-column rect {
+        transition: opacity .18s ease, y .18s ease, height .18s ease;
+      }
+
+      .ksj-lorenz-copy {
+        font-size: 11.5px;
+        fill: #667085;
+        font-weight: 700;
+      }
+
+
+
+      .ksj-inline-guide {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+        margin-top: 12px;
+      }
+
+      .ksj-guide-card,
+      .ksj-lorenz-note-card {
+        padding: 11px 13px;
+        border-radius: 15px;
+        border: 1px solid rgba(217,228,239,.92);
+        background: #f7fbff;
+        color: var(--muted);
+        font-size: 12px;
+        line-height: 1.55;
+      }
+
+      .ksj-guide-card b,
+      .ksj-lorenz-note-card b {
+        display: block;
+        color: var(--ink);
+        font-size: 13px;
+        margin-bottom: 2px;
+      }
+
+      .ksj-wide-selected {
+        margin-top: 12px;
+        display: block;
+      }
+
+      .ksj-growth-micro-bg {
+        fill: #e8f1ff;
+      }
+
+      .ksj-growth-micro-fill {
+        fill: url(#ksj-growth-micro-gradient);
+      }
+
+      .ksj-formula-box {
+        fill: #f7fbff;
+        stroke: rgba(217,228,239,.95);
+      }
+
+      .ksj-why-index {
+        font-size: 11.5px;
+        fill: #667085;
+        font-weight: 750;
+      }
+
+      .ksj-lorenz-ribbon {
+        fill: rgba(91, 141, 239, .14);
+      }
+
+      .ksj-lorenz-country-dot {
+        cursor: pointer;
+        transition: r .15s ease, opacity .15s ease;
+      }
+
+      .ksj-lorenz-country-dot:hover {
+        r: 7;
+      }
+
+      .ksj-context-bar,
+      .ksj-share-point,
+      .ksj-lorenz-segment,
+      .ksj-year-connector {
+        cursor: pointer;
+        transition: opacity .16s ease, stroke-width .16s ease, transform .16s ease;
+      }
+
+
+      .ksj-heat-cell.active {
+        outline: 3px solid rgba(36,111,206,.35);
+        box-shadow: 0 12px 28px rgba(36,111,206,.20);
+        transform: translateY(-2px);
+      }
+
+      .ksj-growth-badge {
+        cursor: pointer;
+      }
+
+      .ksj-growth-badge rect {
+        fill: #eef6ff;
+        stroke: rgba(91,141,239,.28);
+        transition: fill .16s ease, stroke .16s ease;
+      }
+
+      .ksj-growth-badge:hover rect,
+      .ksj-growth-badge.active rect {
+        fill: #dbeafe;
+        stroke: rgba(49,92,186,.48);
+      }
+
+      .ksj-rank-footer {
+        margin-top: 10px;
+        padding: 12px 14px;
+        border-radius: 15px;
+        border: 1px solid rgba(217,228,239,.92);
+        background: #f7fbff;
+        color: var(--muted);
+        font-size: 13.5px;
+        line-height: 1.7;
+      }
+
+      .ksj-rank-footer b {
+        color: var(--ink);
+      }
+
+      .ksj-context-bar:hover,
+      .ksj-lorenz-segment:hover {
+        opacity: 1 !important;
+      }
+
+      .ksj-rank-growth-text {
+        font-size: 13.5px;
+        font-weight: 950;
+        fill: #1f4f9a;
+        letter-spacing: .1px;
+      }
+
+      .ksj-rank-main-title {
+        font-size: 17px;
+        font-weight: 950;
+        fill: #172033;
+      }
+
+      .ksj-rank-subtitle {
+        font-size: 13px;
+        font-weight: 780;
+        fill: #52606f;
+      }
+
+      .ksj-bubble-node.ksj-emphasis .ksj-bubble,
+      .ksj-country-node.ksj-emphasis circle {
+        stroke: #172033 !important;
+        stroke-width: 4px !important;
+        filter: drop-shadow(0 8px 14px rgba(49,92,186,.20));
+      }
+
+      .ksj-ribbon.ksj-emphasis {
+        stroke-opacity: 1 !important;
+        filter: drop-shadow(0 8px 12px rgba(49,92,186,.20));
+      }
+
+      .ksj-lorenz-country-dot.ksj-emphasis {
+        stroke: #172033 !important;
+        stroke-width: 4px !important;
+        filter: drop-shadow(0 5px 10px rgba(49,92,186,.24));
+      }
+
+      .ksj-lorenz-segment.ksj-emphasis {
+        stroke: #172033 !important;
+        stroke-width: 2.6px !important;
+      }
+
+      .ksj-growth-badge.ksj-emphasis rect {
+        fill: #dbeafe !important;
+        stroke: rgba(49,92,186,.60) !important;
+      }
+
+      .ksj-lorenz-focus-guide line {
+        stroke: rgba(35,110,208,.42);
+        stroke-dasharray: 4 5;
+        stroke-width: 1.6;
+        pointer-events: none;
+      }
+
+      .ksj-lorenz-focus-guide circle {
+        fill: none;
+        stroke: #236ed0;
+        stroke-width: 3;
+        pointer-events: none;
+      }
+
+      .ksj-lorenz-focus-guide text {
+        fill: #172033;
+        font-size: 12.5px;
+        font-weight: 900;
+        pointer-events: none;
+      }
+
+
+      .ksj-share-callout {
+        fill: #f6fbff;
+        stroke: rgba(91,141,239,.22);
+      }
+
+
+
+      /* v10: make hover/selection and explanation cards more visible */
+      .ksj-rank-layout {
+        grid-template-columns: minmax(0, 1fr) 380px;
+        gap: 22px;
+      }
+
+      #ksj-selected-card {
+        min-height: 560px;
+        padding: 20px;
+        border-radius: 22px;
+        background:
+          radial-gradient(circle at 88% 0%, rgba(255, 179, 102, .16), transparent 34%),
+          linear-gradient(180deg, #fbfdff 0%, #ffffff 100%);
+      }
+
+      #ksj-selected-card .ksj-mini-title {
+        font-size: 14.5px;
+      }
+
+      #ksj-selected-card .ksj-country-name {
+        font-size: 1.55rem;
+      }
+
+      #ksj-selected-card .ksj-muted {
+        font-size: 14px;
+        line-height: 1.75;
+      }
+
+      #ksj-selected-card .ksj-country-stat {
+        padding: 12px;
+      }
+
+      #ksj-selected-card .ksj-country-stat span {
+        font-size: 13px;
+      }
+
+      #ksj-selected-card .ksj-country-stat b {
+        font-size: 18px;
+      }
+
+      #ksj-selected-card .ksj-card-formula {
+        font-size: 13px;
+        line-height: 1.65;
+      }
+
+      .ksj-ribbon {
+        mix-blend-mode: multiply;
+      }
+
+      .ksj-ribbon.ksj-emphasis {
+        stroke: #f59e0b !important;
+        stroke-opacity: 1 !important;
+        filter: drop-shadow(0 8px 16px rgba(245, 158, 11, .24));
+      }
+
+      .ksj-growth-badge.ksj-emphasis rect {
+        fill: #fff7ed !important;
+        stroke: rgba(245, 158, 11, .62) !important;
+      }
+
+      .ksj-growth-badge.ksj-emphasis text {
+        fill: #b45309 !important;
+      }
+
+      .ksj-share-point.active-year {
+        stroke: #f59e0b !important;
+        fill: #fff7ed !important;
+        filter: drop-shadow(0 10px 18px rgba(245,158,11,.30));
+      }
+
+      @media screen and (max-width: 980px) {
+        .ksj-hero-card,
+        .ksj-story-grid,
+        .ksj-balance-grid,
+        .ksj-card-header,
+        .ksj-explain-strip,
+        .ksj-macro-layout,
+        .ksj-rank-layout,
+        .ksj-balance-layout,
+        .ksj-lorenz-layout {
           grid-template-columns: 1fr;
         }
-
-        .story-sidebar {
-          position: static;
+        .ksj-insight-panel {
+          position: relative;
+          top: auto;
         }
-
-        .panel-title-row {
-          flex-direction: column;
-        }
-
-        .control-block {
-          align-items: flex-start;
-          min-width: 0;
-        }
-
-        .control-row {
-          justify-content: flex-start;
+        .ksj-hero-metrics {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
         }
       }
-    </style>
-
-    <div class="story-dashboard">
-      <div class="story-layout">
-        <aside class="story-sidebar">
-          <div class="story-sidebar-header">
-            <h2 class="story-sidebar-title">中国-中东欧合作的三步解释</h2>
-            <p class="story-sidebar-subtitle">
-              
-            </p>
-          </div>
-
-          <div class="story-step-list">
-            <div class="story-step active" data-scene="trend">
-              <div class="story-step-number">1</div>
-              <div>
-                <div class="story-step-title">合作有没有增长？</div>
-                <div class="story-step-text">
-                  看总量趋势和占中国国际合作的比例变化。
-                </div>
-              </div>
-            </div>
-
-            <div class="story-step" data-scene="country">
-              <div class="story-step-number">2</div>
-              <div>
-                <div class="story-step-title">增长集中在哪些国家？</div>
-                <div class="story-step-text">
-                  看各国两个阶段的变化、类型和增长贡献。
-                </div>
-              </div>
-            </div>
-
-            <div class="story-step" data-scene="concentration">
-              <div class="story-step-number">3</div>
-              <div>
-                <div class="story-step-title">结构是否更均衡？</div>
-                <div class="story-step-text">
-                  看TopN累计贡献和长尾国家占比变化。
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="story-mini-note">
-           
-          </div>
-        </aside>
-
-        <main class="story-main">
-          <section class="story-hero">
-            <h2 class="story-hero-title" id="story-title">合作有没有增长？</h2>
-            <p class="story-hero-subtitle" id="story-subtitle">
-              第一张图用于判断中国-中东欧合作论文量是否增长，以及其在中国国际合作中的占比是否上升。
-            </p>
-
-            <div id="story-hud" class="story-hud"></div>
-            <div id="story-insight" class="story-insight"></div>
-            <div id="story-error"></div>
-          </section>
-
-          <section id="trend-panel" class="chart-panel focused">
-            <div class="panel-title-row">
-              <div>
-                <h3 class="panel-title">1. 中国-中东欧合作总量趋势</h3>
-                <p class="panel-subtitle">
-                  上图展示合作论文量与中国国际合作总量，下图展示中东欧合作占比。
-                  hover 某一年时，两张图同步高亮；click 可以锁定年份说明。
-                </p>
-              </div>
-
-              <div class="control-block">
-                <div class="control-row">
-                  <span>年份范围</span>
-                  <select id="trend-start-year"></select>
-                  <span>—</span>
-                  <select id="trend-end-year"></select>
-                  <button id="trend-reset">重置</button>
-                </div>
-
-                <div class="control-row">
-                  <button data-range="all" class="trend-range-btn active">全部</button>
-                  <button data-range="early" class="trend-range-btn">2011–2015</button>
-                  <button data-range="late" class="trend-range-btn">2016–2020</button>
-                </div>
-              </div>
-            </div>
-
-            <div id="trend-legend" class="inline-legend"></div>
-            <div id="trend-chart-main"></div>
-          </section>
-
-          <section id="country-panel" class="chart-panel">
-            <div class="panel-title-row">
-              <div>
-                <h3 class="panel-title">2. 中东欧16国阶段对比</h3>
-                <p class="panel-subtitle">
-                  每个国家一行，左点是2011–2015，右点是2016–2020。线越粗表示增长量越大。
-                  hover 国家会更新上方 HUD；click 可以锁定国家解释。
-                </p>
-              </div>
-
-              <div class="control-block">
-                <div class="control-row">
-                  <button data-sort="period2" class="country-sort-btn active">后期发文量</button>
-                  <button data-sort="growth" class="country-sort-btn">增长率</button>
-                  <button data-sort="change" class="country-sort-btn">增长量</button>
-                  <button data-sort="share" class="country-sort-btn">后期占比</button>
-                </div>
-
-                <div class="control-row">
-                  <button data-filter="all" class="country-filter-btn active">全部</button>
-                  <button data-filter="top5" class="country-filter-btn">Top5</button>
-                  <button data-filter="核心合作国" class="country-filter-btn">核心合作国</button>
-                  <button data-filter="增长追赶国" class="country-filter-btn">增长追赶国</button>
-                  <button data-filter="长尾国家" class="country-filter-btn">长尾国家</button>
-                </div>
-
-                <div class="control-row">
-                  <input id="country-search" type="text" placeholder="搜索国家">
-                  <button id="country-clear">清除</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="inline-legend">
-              <div class="legend-item"><span class="legend-line" style="background:#2563eb;"></span>核心合作国</div>
-              <div class="legend-item"><span class="legend-line" style="background:#16a34a;"></span>增长追赶国</div>
-              <div class="legend-item"><span class="legend-line" style="background:#f97316;"></span>稳定增长国</div>
-              <div class="legend-item"><span class="legend-line" style="background:#cbd5e1;"></span>长尾国家</div>
-            </div>
-
-            <div id="country-dumbbell-chart"></div>
-          </section>
-
-          <section id="concentration-panel" class="chart-panel">
-            <div class="panel-title-row">
-              <div>
-                <h3 class="panel-title">3. 国家集中度：TopN累计贡献</h3>
-                <p class="panel-subtitle">
-                  这张图不是看单个国家，而是看“排名前N个国家合计占多少”。
-                  曲线前段越陡，说明越集中；长尾区域贡献越高，说明结构越均衡。
-                </p>
-              </div>
-
-              <div class="control-block">
-                <div class="control-row">
-                  <button data-mode="both" class="concentration-mode-btn active">两阶段对比</button>
-                  <button data-mode="period1" class="concentration-mode-btn">2011–2015</button>
-                  <button data-mode="period2" class="concentration-mode-btn">2016–2020</button>
-                </div>
-
-                <div class="control-row">
-                  <button data-focus="core" class="concentration-focus-btn">核心国家 Top3</button>
-                  <button data-focus="main" class="concentration-focus-btn active">主要合作圈 Top5</button>
-                  <button data-focus="tail" class="concentration-focus-btn">长尾扩散</button>
-                </div>
-
-                <div class="slider-row">
-                  <span>Top1</span>
-                  <input id="topn-slider" type="range" min="1" max="16" value="5" step="1">
-                  <strong id="topn-value">Top5</strong>
-                </div>
-
-                <div class="control-row">
-                  <button id="topn-play">播放累计过程</button>
-                  <button id="topn-clear">清除锁定</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="inline-legend">
-              <div class="legend-item"><span class="legend-line" style="background:#cbd5e1;"></span>均衡参考线</div>
-              <div class="legend-item"><span class="legend-line" style="background:#2563eb;"></span>2011–2015</div>
-              <div class="legend-item"><span class="legend-line" style="background:#f97316;"></span>2016–2020</div>
-              <div class="legend-item"><span class="legend-line" style="background:#16a34a;"></span>当前高亮 / 锁定</div>
-            </div>
-
-            <div id="country-concentration-chart"></div>
-            <div id="topn-country-list"></div>
-          </section>
-        </main>
-      </div>
-    </div>
-  `;
-}
-
-function prepareTrendData(rawData) {
-  return rawData
-    .map(d => ({
-      year: cleanNumber(d.year),
-      cee: cleanNumber(d.cee_china_cooperation),
-      china: cleanNumber(d.china_cooperation),
-      share: cleanNumber(d.proportion)
-    }))
-    .filter(d =>
-      d.year >= 2011 &&
-      d.year <= 2020 &&
-      Number.isFinite(d.year) &&
-      Number.isFinite(d.cee) &&
-      Number.isFinite(d.china) &&
-      Number.isFinite(d.share)
-    )
-    .sort((a, b) => d3.ascending(a.year, b.year));
-}
-
-function prepareCountryData(rawData) {
-  const allCountries = rawData
-    .map(d => ({
-      country: String(d.country || "").trim(),
-      countryCn: String(d.country_cn || "").trim(),
-      period1: cleanNumber(d["2011_2015_papers"]),
-      period2: cleanNumber(d["2016_2020_papers"]),
-      rank2: cleanNumber(d["2016_2020_rank"])
-    }))
-    .filter(d =>
-      d.country &&
-      Number.isFinite(d.period1) &&
-      Number.isFinite(d.period2)
-    );
-
-  const rank1Map = new Map(
-    [...allCountries]
-      .sort((a, b) => d3.descending(a.period1, b.period1))
-      .map((d, i) => [d.country, i + 1])
-  );
-
-  const ceeData = allCountries
-    .filter(d => CEE_COUNTRIES.has(d.country))
-    .map(d => ({
-      ...d,
-      displayName: d.countryCn || d.country,
-      rank1: rank1Map.get(d.country),
-      change: d.period2 - d.period1,
-      growthRate: d.period1 === 0 ? 0 : (d.period2 - d.period1) / d.period1 * 100
-    }));
-
-  const totalPeriod2 = d3.sum(ceeData, d => d.period2);
-  const totalChange = d3.sum(ceeData, d => Math.max(d.change, 0));
-
-  const ceeRankMap = new Map(
-    [...ceeData]
-      .sort((a, b) => d3.descending(a.period2, b.period2))
-      .map((d, i) => [d.country, i + 1])
-  );
-
-  return ceeData
-    .map(d => ({
-      ...d,
-      ceeRank2: ceeRankMap.get(d.country),
-      share: totalPeriod2 === 0 ? 0 : d.period2 / totalPeriod2 * 100,
-      growthContribution: totalChange === 0 ? 0 : Math.max(d.change, 0) / totalChange * 100
-    }))
-    .map(d => ({
-      ...d,
-      type: getCountryType(d)
-    }));
-}
-
-function getCountryType(d) {
-  if (d.ceeRank2 <= 5 || d.period2 >= 3000) {
-    return "核心合作国";
-  }
-
-  if (d.growthRate >= 300) {
-    return "增长追赶国";
-  }
-
-  if (d.period2 < 300) {
-    return "长尾国家";
-  }
-
-  return "稳定增长国";
-}
-
-function prepareTopNData(stage) {
-  const total = d3.sum(countryData, d => d[stage]);
-  const stageText = stage === "period1" ? "2011–2015" : "2016–2020";
-
-  let cumulative = 0;
-
-  const sorted = [...countryData]
-    .sort((a, b) => d3.descending(a[stage], b[stage]));
-
-  const points = [
-    {
-      stage,
-      stageText,
-      rank: 0,
-      label: "起点",
-      value: 0,
-      share: 0,
-      cumulativeShare: 0,
-      countryNames: [],
-      currentCountry: ""
-    }
-  ];
-
-  sorted.forEach((d, i) => {
-    const value = d[stage];
-    const share = total === 0 ? 0 : value / total * 100;
-    cumulative += share;
-
-    points.push({
-      ...d,
-      stage,
-      stageText,
-      rank: i + 1,
-      label: `Top${i + 1}`,
-      value,
-      share,
-      cumulativeShare: cumulative,
-      countryNames: sorted.slice(0, i + 1).map(item => item.displayName),
-      currentCountry: d.displayName
-    });
-  });
-
-  return points;
-}
-
-function initStoryInteractions() {
-  d3.selectAll(".story-step").on("click", function () {
-    const scene = d3.select(this).attr("data-scene");
-    setScene(scene, true);
-  });
-}
-
-function initTrendControls() {
-  const years = trendData.map(d => d.year);
-
-  d3.select("#trend-start-year")
-    .selectAll("option")
-    .data(years)
-    .join("option")
-    .attr("value", d => d)
-    .text(d => d);
-
-  d3.select("#trend-end-year")
-    .selectAll("option")
-    .data(years)
-    .join("option")
-    .attr("value", d => d)
-    .text(d => d);
-
-  d3.select("#trend-start-year").property("value", state.trendStartYear);
-  d3.select("#trend-end-year").property("value", state.trendEndYear);
-
-  d3.select("#trend-start-year").on("change", function () {
-    state.trendStartYear = cleanNumber(this.value);
-    state.selectedYear = null;
-    setScene("trend", false);
-    updateAllViews();
-  });
-
-  d3.select("#trend-end-year").on("change", function () {
-    state.trendEndYear = cleanNumber(this.value);
-    state.selectedYear = null;
-    setScene("trend", false);
-    updateAllViews();
-  });
-
-  d3.select("#trend-reset").on("click", function () {
-    state.trendStartYear = 2011;
-    state.trendEndYear = 2020;
-    state.selectedYear = null;
-    state.showCee = true;
-    state.showChina = true;
-    state.showShare = true;
-
-    d3.select("#trend-start-year").property("value", 2011);
-    d3.select("#trend-end-year").property("value", 2020);
-
-    d3.selectAll(".trend-range-btn").classed("active", false);
-    d3.select('.trend-range-btn[data-range="all"]').classed("active", true);
-
-    setScene("trend", false);
-    updateAllViews();
-  });
-
-  d3.selectAll(".trend-range-btn").on("click", function () {
-    const range = d3.select(this).attr("data-range");
-
-    if (range === "all") {
-      state.trendStartYear = 2011;
-      state.trendEndYear = 2020;
-    }
-
-    if (range === "early") {
-      state.trendStartYear = 2011;
-      state.trendEndYear = 2015;
-    }
-
-    if (range === "late") {
-      state.trendStartYear = 2016;
-      state.trendEndYear = 2020;
-    }
-
-    state.selectedYear = null;
-
-    d3.select("#trend-start-year").property("value", state.trendStartYear);
-    d3.select("#trend-end-year").property("value", state.trendEndYear);
-
-    d3.selectAll(".trend-range-btn").classed("active", false);
-    d3.select(this).classed("active", true);
-
-    setScene("trend", false);
-    updateAllViews();
-  });
-}
-
-function initCountryControls() {
-  d3.selectAll(".country-sort-btn").on("click", function () {
-    state.countrySort = d3.select(this).attr("data-sort");
-
-    d3.selectAll(".country-sort-btn").classed("active", false);
-    d3.select(this).classed("active", true);
-
-    setScene("country", false);
-    updateAllViews();
-  });
-
-  d3.selectAll(".country-filter-btn").on("click", function () {
-    state.countryFilter = d3.select(this).attr("data-filter");
-    state.selectedCountry = null;
-    state.searchText = "";
-
-    d3.select("#country-search").property("value", "");
-    d3.selectAll(".country-filter-btn").classed("active", false);
-    d3.select(this).classed("active", true);
-
-    setScene("country", false);
-    updateAllViews();
-  });
-
-  d3.select("#country-search").on("input", function () {
-    state.searchText = String(this.value || "").trim().toLowerCase();
-    state.selectedCountry = null;
-
-    setScene("country", false);
-    updateAllViews();
-  });
-
-  d3.select("#country-clear").on("click", function () {
-    state.countryFilter = "all";
-    state.searchText = "";
-    state.selectedCountry = null;
-
-    d3.select("#country-search").property("value", "");
-    d3.selectAll(".country-filter-btn").classed("active", false);
-    d3.select('.country-filter-btn[data-filter="all"]').classed("active", true);
-
-    setScene("country", false);
-    updateAllViews();
-  });
-}
-
-function initConcentrationControls() {
-  d3.select("#topn-slider")
-    .attr("max", countryData.length)
-    .property("value", state.focusRank);
-
-  d3.select("#topn-value").text(`Top${state.focusRank}`);
-
-  d3.selectAll(".concentration-mode-btn").on("click", function () {
-    state.concentrationMode = d3.select(this).attr("data-mode");
-    state.selectedRank = null;
-
-    d3.selectAll(".concentration-mode-btn").classed("active", false);
-    d3.select(this).classed("active", true);
-
-    stopTopNAnimation();
-    setScene("concentration", false);
-    updateAllViews();
-  });
-
-  d3.selectAll(".concentration-focus-btn").on("click", function () {
-    state.focusMode = d3.select(this).attr("data-focus");
-    state.selectedRank = null;
-
-    if (state.focusMode === "core") {
-      state.focusRank = 3;
-    }
-
-    if (state.focusMode === "main" || state.focusMode === "tail") {
-      state.focusRank = 5;
-    }
-
-    d3.select("#topn-slider").property("value", state.focusRank);
-    d3.select("#topn-value").text(`Top${state.focusRank}`);
-
-    d3.selectAll(".concentration-focus-btn").classed("active", false);
-    d3.select(this).classed("active", true);
-
-    stopTopNAnimation();
-    setScene("concentration", false);
-    updateAllViews();
-  });
-
-  d3.select("#topn-slider").on("input", function () {
-    state.focusMode = "custom";
-    state.focusRank = Number(this.value);
-    state.selectedRank = null;
-
-    d3.select("#topn-value").text(`Top${state.focusRank}`);
-    d3.selectAll(".concentration-focus-btn").classed("active", false);
-
-    stopTopNAnimation();
-    setScene("concentration", false);
-    updateAllViews();
-  });
-
-  d3.select("#topn-play").on("click", function () {
-    playTopNAnimation();
-  });
-
-  d3.select("#topn-clear").on("click", function () {
-    state.selectedRank = null;
-    stopTopNAnimation();
-    setScene("concentration", false);
-    updateAllViews();
-  });
-}
-
-function setScene(scene, shouldScroll) {
-  state.scene = scene;
-
-  d3.selectAll(".story-step")
-    .classed("active", function () {
-      return d3.select(this).attr("data-scene") === scene;
-    });
-
-  d3.selectAll(".chart-panel")
-    .classed("focused", false)
-    .classed("dimmed", true);
-
-  d3.select(`#${scene}-panel`)
-    .classed("focused", true)
-    .classed("dimmed", false);
-
-  updateStoryHeader();
-  updateStoryDefault();
-
-  if (shouldScroll) {
-    const target = document.getElementById(`${scene}-panel`);
-    if (target) {
-      target.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  }
-}
-
-function updateStoryHeader() {
-  const copy = {
-    trend: {
-      title: "合作有没有增长？",
-      subtitle: "第一步关注整体趋势：合作论文量是否增长，中东欧合作在中国国际合作中的占比是否上升。"
-    },
-    country: {
-      title: "增长集中在哪些国家？",
-      subtitle: "第二步关注国家结构：哪些国家是核心合作国，哪些国家增长明显，哪些国家仍处在长尾位置。"
-    },
-    concentration: {
-      title: "合作结构是否更均衡？",
-      subtitle: "第三步关注集中度：Top3、Top5和长尾国家分别贡献了多少，后期是否比前期更均衡。"
-    }
-  };
-
-  d3.select("#story-title").text(copy[state.scene].title);
-  d3.select("#story-subtitle").text(copy[state.scene].subtitle);
-}
-
-function updateAllViews() {
-  updateSceneVisualState();
-  drawTrendLegend();
-  drawTrendChart(getTrendFilteredData());
-  drawCountryDumbbell(getSortedCountryData());
-  drawTopNConcentrationChart();
-  updateStoryDefault();
-}
-
-function updateSceneVisualState() {
-  d3.selectAll(".story-step")
-    .classed("active", function () {
-      return d3.select(this).attr("data-scene") === state.scene;
-    });
-
-  d3.selectAll(".chart-panel")
-    .classed("focused", false)
-    .classed("dimmed", true);
-
-  d3.select(`#${state.scene}-panel`)
-    .classed("focused", true)
-    .classed("dimmed", false);
-
-  updateStoryHeader();
-}
-
-function updateStoryDefault() {
-  if (state.scene === "trend") {
-    const data = getTrendFilteredData();
-    const current = state.selectedYear
-      ? data.find(d => d.year === state.selectedYear)
-      : data[data.length - 1];
-
-    updateStoryForTrend(current, state.selectedYear !== null);
-  }
-
-  if (state.scene === "country") {
-    const data = getSortedCountryData();
-    const current = state.selectedCountry
-      ? data.find(d => d.country === state.selectedCountry)
-      : data.find(d => shouldShowCountry(d)) || data[0];
-
-    updateStoryForCountry(current, state.selectedCountry !== null);
-  }
-
-  if (state.scene === "concentration") {
-    const rank = state.selectedRank || state.focusRank;
-    updateStoryForTopN(rank, state.selectedRank !== null);
-  }
-}
-
-function renderHudCards(cards) {
-  d3.select("#story-hud")
-    .selectAll(".story-hud-card")
-    .data(cards)
-    .join("div")
-    .attr("class", "story-hud-card")
-    .html(d => `
-      <div class="story-hud-label">${d.label}</div>
-      <div class="story-hud-value">${d.value}</div>
-      <div class="story-hud-note">${d.note}</div>
-    `);
-}
-
-function updateInsight(html) {
-  d3.select("#story-insight").html(html);
-}
-
-function formatChange(value) {
-  return `${value >= 0 ? "+" : ""}${value.toFixed(1)}%`;
-}
-
-function getTrendFilteredData() {
-  if (state.trendStartYear > state.trendEndYear) {
-    const temp = state.trendStartYear;
-    state.trendStartYear = state.trendEndYear;
-    state.trendEndYear = temp;
-
-    d3.select("#trend-start-year").property("value", state.trendStartYear);
-    d3.select("#trend-end-year").property("value", state.trendEndYear);
-  }
-
-  return trendData.filter(d =>
-    d.year >= state.trendStartYear &&
-    d.year <= state.trendEndYear
-  );
-}
-
-function getTrendRangeSummary(data) {
-  const first = data[0];
-  const last = data[data.length - 1];
-
-  const ceeGrowth = (last.cee - first.cee) / first.cee * 100;
-  const chinaGrowth = (last.china - first.china) / first.china * 100;
-  const shareChange = last.share - first.share;
-  const maxShare = data.reduce((a, b) => a.share > b.share ? a : b);
-
-  return {
-    first,
-    last,
-    ceeGrowth,
-    chinaGrowth,
-    shareChange,
-    maxShare
-  };
-}
-
-function updateStoryForTrend(d, selected) {
-  const data = getTrendFilteredData();
-  const summary = getTrendRangeSummary(data);
-
-  renderHudCards([
-    {
-      label: selected ? "锁定年份" : "当前年份",
-      value: `${d.year} 年`,
-      note: selected ? "点击图中同一年可取消锁定" : "默认显示所选范围末年"
-    },
-    {
-      label: "中东欧合作论文量",
-      value: `${d.cee.toLocaleString()} 篇`,
-      note: "当年合作规模"
-    },
-    {
-      label: "中国国际合作总量",
-      value: `${d.china.toLocaleString()} 篇`,
-      note: "右轴指标"
-    },
-    {
-      label: "中东欧合作占比",
-      value: `${d.share.toFixed(2)}%`,
-      note: "占中国国际合作比例"
-    },
-    {
-      label: "所选范围增长",
-      value: `${summary.ceeGrowth.toFixed(1)}%`,
-      note: `${summary.first.year}–${summary.last.year}`
-    }
-  ]);
-
-  let yearSentence = "";
-
-  const index = data.findIndex(item => item.year === d.year);
-  if (index > 0) {
-    const prev = data[index - 1];
-    const ceeChange = d.cee - prev.cee;
-    const shareChange = d.share - prev.share;
-    yearSentence = `
-      ${d.year} 年相比上一年，中东欧合作论文量增加
-      <strong>${ceeChange.toLocaleString()}</strong> 篇，占比变化为
-      <strong>${shareChange >= 0 ? "上升" : "下降"} ${Math.abs(shareChange).toFixed(2)}%</strong>。
+
+      @media screen and (max-width: 620px) {
+        .ksj-hero-card,
+        .ksj-viz-card,
+        .ksj-insight-panel {
+          padding: 16px;
+          border-radius: 18px;
+        }
+        .ksj-hero-metrics,
+        .ksj-heat-grid {
+          grid-template-columns: 1fr;
+        }
+        .ksj-toolbar-spacer {
+          display: none;
+        }
+        .ksj-pill {
+          flex: 1 1 auto;
+        }
+      }
+
+      /* ZYL unified academic style override */
+      #${MODULE_ID} .box {
+        box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        border: 1px solid #ededed;
+      }
+
+      #${MODULE_ID} .title {
+        color: #363636;
+        font-weight: 600;
+      }
+
+      #${MODULE_ID} .subtitle {
+        line-height: 1.6;
+      }
+
+      .ksj-zyl-intro {
+        border-left: 4px solid #d97706;
+        padding: 1.25rem;
+      }
+
+      .ksj-zyl-box {
+        padding: 1.5rem;
+      }
+
+      .ksj-zyl-stats {
+        background: #f8fafc;
+        padding: 16px;
+        border-radius: 8px;
+        border-left: 4px solid #2563eb;
+      }
+
+      .ksj-hero-metrics {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0;
+      }
+
+      .ksj-metric {
+        min-height: auto;
+        padding: 0 18px;
+        border: 0;
+        border-right: 1px solid #e2e8f0;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+        text-align: center;
+      }
+
+      .ksj-metric:last-child {
+        border-right: 0;
+      }
+
+      .ksj-metric-label {
+        color: #64748b;
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: .02em;
+      }
+
+      .ksj-metric-value {
+        color: #1e293b;
+        font-size: 1.45rem;
+        font-weight: 700;
+      }
+
+      .ksj-metric-foot {
+        color: #94a3b8;
+        font-size: 11px;
+      }
+
+      .ksj-chart-surface {
+        border-radius: 8px;
+        border: 1px solid #e2e8f0;
+        background: #ffffff;
+        box-shadow: none;
+      }
+
+      .ksj-zyl-side-card,
+      .ksj-selected-card,
+      .ksj-chart-info-card {
+        border-radius: 8px !important;
+        border: 1px solid #ededed !important;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.05) !important;
+        background: #ffffff !important;
+        min-height: auto !important;
+      }
+
+      .ksj-toolbar {
+        padding: 0;
+        margin: 0;
+        border: 0;
+        background: transparent;
+        border-radius: 0;
+        gap: 0;
+      }
+
+      .ksj-pill {
+        border-radius: 2px !important;
+        font-weight: 600 !important;
+        box-shadow: none !important;
+        transform: none !important;
+      }
+
+      .ksj-pill:hover {
+        transform: none !important;
+        box-shadow: none !important;
+      }
+
+      .ksj-pill.active {
+        box-shadow: none !important;
+      }
+
+      .ksj-card-big-value {
+        color: #2563eb;
+        font-size: 1.8rem;
+      }
+
+      .ksj-card-formula {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        color: #475569;
+        border-radius: 6px;
+      }
+
+      .ksj-country-stat {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 6px;
+      }
+
+      .ksj-link-bridge-card {
+        border-left: 4px solid #d97706;
+        border-radius: 8px;
+      }
+
+      .ksj-link-bridge-card .ksj-link-grid {
+        margin-top: 10px;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .ksj-link-mini-stat {
+        padding: 10px 12px;
+        border-radius: 6px;
+        background: #fff;
+        border: 1px solid #e2e8f0;
+      }
+
+      .ksj-link-mini-stat span {
+        display: block;
+        font-size: 11px;
+        color: #64748b;
+        margin-bottom: 3px;
+      }
+
+      .ksj-link-mini-stat b {
+        display: block;
+        color: #1e293b;
+        font-size: 13px;
+      }
+
+      .ksj-bubble-node.ksj-emphasis .ksj-bubble,
+      .ksj-lorenz-country-dot.ksj-emphasis {
+        stroke: #d97706 !important;
+        stroke-width: 4px !important;
+        filter: drop-shadow(0 4px 10px rgba(217,119,6,.35));
+      }
+
+      .ksj-bubble-node.ksj-dim .ksj-bubble,
+      .ksj-lorenz-country-dot.ksj-dim,
+      .ksj-lorenz-segment.ksj-dim {
+        opacity: .16 !important;
+      }
+
+      .ksj-chart-surface.balance-large,
+      .ksj-chart-surface.lorenz-large {
+        min-height: 620px;
+      }
+
+      @media screen and (max-width: 980px) {
+        .ksj-hero-metrics {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 12px;
+        }
+        .ksj-metric {
+          border-right: 0;
+          border-bottom: 1px solid #e2e8f0;
+          padding: 10px;
+        }
+        .ksj-link-bridge-card .ksj-link-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+
     `;
-  } else {
-    yearSentence = `${d.year} 年是当前选择范围的起点年份，用作后续趋势比较的基准。`;
+    d3.select('head').append('style').attr('id', 'ksj-trend-style').html(css);
   }
 
-  updateInsight(`
-    <strong>${selected ? "锁定年份说明：" : "当前解释："}</strong>
-    从 ${summary.first.year} 到 ${summary.last.year}，中国-中东欧合作论文量增长
-    <strong>${summary.ceeGrowth.toFixed(1)}%</strong>，同期中国国际合作总量增长
-    <strong>${summary.chinaGrowth.toFixed(1)}%</strong>。
-    中东欧合作占比变化为 <strong>${summary.shareChange.toFixed(2)}%</strong>。
-    ${yearSentence}
-  `);
-}
+  async function loadCsvFromCandidates(paths) {
+    let lastError = null;
+    for (const path of paths) {
+      try {
+        const res = await fetch(path, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`${path} returned ${res.status}`);
+        const buffer = await res.arrayBuffer();
+        const text = decodeCsvBuffer(buffer);
+        const rows = d3.csvParse(text);
+        if (rows && rows.length) return rows;
+        lastError = new Error(`${path} is empty`);
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError || new Error('CSV loading failed');
+  }
 
-function drawTrendLegend() {
-  const legendData = [
-    { key: "showCee", name: "中东欧合作论文量", color: COLORS.cee },
-    { key: "showChina", name: "中国国际合作总量", color: COLORS.china },
-    { key: "showShare", name: "中东欧合作占比", color: COLORS.share }
-  ];
+  function decodeCsvBuffer(buffer) {
+    const decoders = [
+      () => new TextDecoder('utf-8', { fatal: true }).decode(buffer),
+      () => new TextDecoder('gb18030').decode(buffer),
+      () => new TextDecoder('gbk').decode(buffer),
+      () => new TextDecoder('utf-8').decode(buffer)
+    ];
+    for (const decode of decoders) {
+      try {
+        const text = decode();
+        if (text && !text.includes('\uFFFD')) return text;
+      } catch (error) {
+        // try next decoder
+      }
+    }
+    return new TextDecoder('utf-8').decode(buffer);
+  }
 
-  d3.select("#trend-legend")
-    .selectAll(".legend-item")
-    .data(legendData)
-    .join("div")
-    .attr("class", "legend-item")
-    .style("opacity", d => state[d.key] ? 1 : 0.35)
-    .on("click", function (event, d) {
-      state[d.key] = !state[d.key];
-      state.scene = "trend";
-      updateAllViews();
-    })
-    .html(d => `
-      <span class="legend-line" style="background:${d.color};"></span>
-      ${d.name}
+  function prepareData(areaRows, countryRows) {
+    const yearly = areaRows
+      .filter(row => /^\d{4}$/.test(String(row.year || '').trim()))
+      .map(row => ({
+        year: +String(row.year || '').trim(),
+        cee: toNumber(row.cee_china_cooperation),
+        china: toNumber(row.china_cooperation),
+        proportion: toNumber(row.proportion)
+      }))
+      .filter(d => Number.isFinite(d.year) && d.year >= 2011 && d.year <= 2020 && d.cee > 0 && d.china > 0)
+      .sort((a, b) => d3.ascending(a.year, b.year));
+
+    if (!yearly.length) {
+      throw new Error('area.csv 未读取到有效年度数据。请检查 year、cee_china_cooperation、china_cooperation、proportion 字段。');
+    }
+
+    const rawCountries = countryRows.map(row => {
+      const rawName = normalizeName(row.country);
+      const meta = COUNTRY_META.get(rawName) || COUNTRY_CN_TO_META.get(String(row.country_cn || '').trim());
+      return {
+        country: rawName,
+        countryCn: meta ? meta.cn : String(row.country_cn || row.country || '').trim(),
+        iso3: meta ? meta.iso3 : rawName.slice(0, 3),
+        p1: toNumber(row['2011_2015_papers']),
+        p2: toNumber(row['2016_2020_papers']),
+        rank2Original: toNumber(row['2016_2020_rank'])
+      };
+    });
+
+    const ceeSet = new Set(CEE_COUNTRIES.map(d => d.country));
+    const countries = rawCountries
+      .filter(d => ceeSet.has(d.country) && d.p1 >= 0 && d.p2 >= 0)
+      .map(d => ({ ...d }));
+
+    if (!countries.length) {
+      throw new Error('country.csv 未匹配到有效国家数据。请检查 country、country_cn、2011_2015_papers、2016_2020_papers 字段。');
+    }
+
+    const totalP1 = d3.sum(countries, d => d.p1);
+    const totalP2 = d3.sum(countries, d => d.p2);
+
+    const rank1 = rankMap(countries, d => d.p1);
+    const rank2 = rankMap(countries, d => d.p2);
+    const growthRates = countries.map(d => d.p1 > 0 ? (d.p2 - d.p1) / d.p1 : Infinity).filter(Number.isFinite);
+    const growthMedian = d3.median(growthRates) || 0;
+
+    countries.forEach(d => {
+      d.total = d.p1 + d.p2;
+      d.diff = d.p2 - d.p1;
+      d.growthRate = d.p1 > 0 ? (d.p2 - d.p1) / d.p1 : d.p2 > 0 ? Infinity : 0;
+      d.share1 = totalP1 > 0 ? d.p1 / totalP1 : 0;
+      d.share2 = totalP2 > 0 ? d.p2 / totalP2 : 0;
+      d.rank1 = rank1.get(d.country) || 999;
+      d.rank2 = rank2.get(d.country) || 999;
+      d.rankChange = d.rank1 - d.rank2;
+      d.type = classifyCountry(d, growthMedian);
+      d.typeLabel = typeLabel(d.type);
+    });
+
+    state.data.yearly = yearly;
+    state.data.countries = countries;
+    state.data.stages = [
+      summarizeStage(countries, 'p1', '2011–2015'),
+      summarizeStage(countries, 'p2', '2016–2020')
+    ];
+  }
+
+  function toNumber(value) {
+    if (value === null || value === undefined) return NaN;
+    const cleaned = String(value).replace(/,/g, '').replace(/%/g, '').trim();
+    if (!cleaned || cleaned.toLowerCase() === 'nan') return NaN;
+    return +cleaned;
+  }
+
+  function normalizeName(name) {
+    return String(name || '').trim().toUpperCase().replace(/\s+/g, ' ');
+  }
+
+  function rankMap(rows, accessor) {
+    const sorted = rows.slice().sort((a, b) => d3.descending(accessor(a), accessor(b)) || d3.ascending(a.country, b.country));
+    return new Map(sorted.map((d, i) => [d.country, i + 1]));
+  }
+
+  function classifyCountry(d, growthMedian) {
+    if (d.rank2 <= 3 || d.share2 >= 0.13) return 'core';
+    if (d.rank2 <= 8 || d.share2 >= 0.07) return 'middle';
+    if (d.growthRate > growthMedian && d.diff > 0) return 'chaser';
+    return 'tail';
+  }
+
+  function typeLabel(type) {
+    return {
+      core: '核心国家',
+      middle: '稳定国家',
+      chaser: '追赶国家',
+      tail: '长尾国家'
+    }[type] || '国家';
+  }
+
+  function summarizeStage(countries, key, label) {
+    const values = countries.map(d => ({ ...d, value: d[key] })).sort((a, b) => d3.descending(a.value, b.value));
+    const total = d3.sum(values, d => d.value);
+    return {
+      key,
+      label,
+      total,
+      top1: values[0],
+      top3Share: d3.sum(values.slice(0, 3), d => d.value) / total,
+      top5Share: d3.sum(values.slice(0, 5), d => d.value) / total,
+      tailShare: d3.sum(values.slice(8), d => d.value) / total,
+      gini: gini(values.map(d => d.value)),
+      hhi: d3.sum(values, d => Math.pow(d.value / total, 2)),
+      values
+    };
+  }
+
+  function gini(values) {
+    const arr = values.filter(v => v >= 0).sort((a, b) => a - b);
+    const n = arr.length;
+    const sum = d3.sum(arr);
+    if (!n || sum === 0) return 0;
+    let weighted = 0;
+    arr.forEach((v, i) => { weighted += (i + 1) * v; });
+    return (2 * weighted) / (n * sum) - (n + 1) / n;
+  }
+
+  function renderAll() {
+    renderHeroMetrics();
+    renderSelectedCard(null);
+    renderBalanceCard(null);
+    renderMacroChart();
+    renderMacroCard(state.data.yearly[state.data.yearly.length - 1]);
+    renderProportionStrip();
+    renderRankToolbar();
+    renderRankFlow();
+    renderBalanceToolbar();
+    renderBalanceLinkCard(null);
+    renderBubbleMap();
+    renderLorenzChart();
+    renderLorenzCard(null);
+    renderConclusion();
+  }
+
+  function renderHeroMetrics() {
+    const y = state.data.yearly;
+    const c = state.data.countries;
+    const first = y[0];
+    const last = y[y.length - 1];
+    const ceeGrowth = first.cee ? (last.cee / first.cee - 1) : 0;
+    const chinaGrowth = first.china ? (last.china / first.china - 1) : 0;
+    const stage1 = state.data.stages[0];
+    const stage2 = state.data.stages[1];
+    const topMover = c.slice().sort((a, b) => d3.descending(a.diff, b.diff))[0];
+
+    d3.select('#ksj-hero-metrics').html(`
+      ${metricHTML('中东欧合作增长', `${fmt.growth(ceeGrowth)}`, `${first.year}→${last.year}: ${fmt.int(first.cee)} 至 ${fmt.int(last.cee)}`)}
+      ${metricHTML('中国国际合作增长', `${fmt.growth(chinaGrowth)}`, `${first.year}→${last.year}: ${fmt.int(first.china)} 至 ${fmt.int(last.china)}`)}
+      ${metricHTML('后期Top3占比', `${fmt.pct1(stage2.top3Share * 100)}%`, `前期为 ${fmt.pct1(stage1.top3Share * 100)}%`)}
+      ${metricHTML('增量最高', topMover.countryCn, `+${fmt.int(topMover.diff)} 篇，${topMover.typeLabel}`)}
     `);
-}
 
-function drawTrendChart(data) {
-  const container = d3.select("#trend-chart-main");
-  container.selectAll("*").remove();
-
-  if (!data.length) return;
-
-  const width = container.node().clientWidth || 1000;
-
-  const margin = {
-    top: 44,
-    right: 98,
-    bottom: 52,
-    left: 78
-  };
-
-  const topHeight = 300;
-  const bottomHeight = 175;
-  const gap = 78;
-
-  const height = margin.top + topHeight + gap + bottomHeight + margin.bottom;
-  const innerWidth = width - margin.left - margin.right;
-  const bottomY = topHeight + gap;
-
-  const svg = container
-    .append("svg")
-    .attr("width", width)
-    .attr("height", height)
-    .style("max-width", "100%")
-    .style("font-family", "Inter, Arial, sans-serif");
-
-  const g = svg
-    .append("g")
-    .attr("transform", `translate(${margin.left}, ${margin.top})`);
-
-  const yearKeys = data.map(d => String(d.year));
-
-  const x = d3.scalePoint()
-    .domain(yearKeys)
-    .range([0, innerWidth])
-    .padding(data.length === 1 ? 0.5 : 0.04);
-
-  const yCee = d3.scaleLinear()
-    .domain([0, d3.max(data, d => d.cee) * 1.15])
-    .nice()
-    .range([topHeight, 0]);
-
-  const yChina = d3.scaleLinear()
-    .domain([0, d3.max(data, d => d.china) * 1.15])
-    .nice()
-    .range([topHeight, 0]);
-
-  const minShare = d3.min(data, d => d.share);
-  const maxShare = d3.max(data, d => d.share);
-  const sharePadding = Math.max((maxShare - minShare) * 0.3, 0.15);
-
-  const yShare = d3.scaleLinear()
-    .domain([minShare - sharePadding, maxShare + sharePadding])
-    .nice()
-    .range([bottomHeight, 0]);
-
-  g.append("g")
-    .call(d3.axisLeft(yCee).ticks(5).tickSize(-innerWidth).tickFormat(""))
-    .selectAll("line")
-    .attr("stroke", COLORS.grid)
-    .attr("stroke-dasharray", "3 3");
-
-  g.append("g")
-    .attr("transform", `translate(0, ${bottomY})`)
-    .call(d3.axisLeft(yShare).ticks(4).tickSize(-innerWidth).tickFormat(""))
-    .selectAll("line")
-    .attr("stroke", COLORS.grid)
-    .attr("stroke-dasharray", "3 3");
-
-  g.append("g")
-    .attr("transform", `translate(0, ${topHeight})`)
-    .call(d3.axisBottom(x))
-    .call(g => g.select(".domain").attr("stroke", "#cbd5e1"))
-    .call(g => g.selectAll("text").attr("fill", COLORS.subtext).attr("font-size", 11));
-
-  g.append("g")
-    .call(d3.axisLeft(yCee).ticks(5).tickFormat(d3.format(",")))
-    .call(g => g.select(".domain").attr("stroke", "#cbd5e1"))
-    .call(g => g.selectAll("text").attr("fill", COLORS.subtext).attr("font-size", 11));
-
-  g.append("g")
-    .attr("transform", `translate(${innerWidth}, 0)`)
-    .call(d3.axisRight(yChina).ticks(5).tickFormat(d3.format(",")))
-    .call(g => g.select(".domain").attr("stroke", "#cbd5e1"))
-    .call(g => g.selectAll("text").attr("fill", COLORS.subtext).attr("font-size", 11));
-
-  g.append("g")
-    .attr("transform", `translate(0, ${bottomY + bottomHeight})`)
-    .call(d3.axisBottom(x))
-    .call(g => g.select(".domain").attr("stroke", "#cbd5e1"))
-    .call(g => g.selectAll("text").attr("fill", COLORS.subtext).attr("font-size", 11));
-
-  g.append("g")
-    .attr("transform", `translate(0, ${bottomY})`)
-    .call(d3.axisLeft(yShare).ticks(4).tickFormat(d => `${d.toFixed(1)}%`))
-    .call(g => g.select(".domain").attr("stroke", "#cbd5e1"))
-    .call(g => g.selectAll("text").attr("fill", COLORS.subtext).attr("font-size", 11));
-
-  g.append("text")
-    .attr("x", 0)
-    .attr("y", -18)
-    .attr("font-size", 14)
-    .attr("font-weight", 750)
-    .attr("fill", COLORS.text)
-    .text("合作论文量变化");
-
-  g.append("text")
-    .attr("x", innerWidth)
-    .attr("y", -18)
-    .attr("text-anchor", "end")
-    .attr("font-size", 12)
-    .attr("font-weight", 650)
-    .attr("fill", COLORS.china)
-    .text("右轴：中国国际合作总量");
-
-  g.append("text")
-    .attr("x", 0)
-    .attr("y", bottomY - 24)
-    .attr("font-size", 14)
-    .attr("font-weight", 750)
-    .attr("fill", COLORS.text)
-    .text("中东欧合作占比变化");
-
-  const lineCee = d3.line()
-    .x(d => x(String(d.year)))
-    .y(d => yCee(d.cee))
-    .curve(d3.curveMonotoneX);
-
-  const lineChina = d3.line()
-    .x(d => x(String(d.year)))
-    .y(d => yChina(d.china))
-    .curve(d3.curveMonotoneX);
-
-  const lineShare = d3.line()
-    .x(d => x(String(d.year)))
-    .y(d => bottomY + yShare(d.share))
-    .curve(d3.curveMonotoneX);
-
-  drawTrendLine(g, data, lineCee, COLORS.cee, state.showCee);
-  drawTrendLine(g, data, lineChina, COLORS.china, state.showChina);
-  drawTrendLine(g, data, lineShare, COLORS.share, state.showShare);
-
-  drawTrendDots(g, data, x, yCee, 0, COLORS.cee, state.showCee, d => d.cee, "cee");
-  drawTrendDots(g, data, x, yChina, 0, COLORS.china, state.showChina, d => d.china, "china");
-  drawTrendDots(g, data, x, yShare, bottomY, COLORS.share, state.showShare, d => d.share, "share");
-
-  drawTrendHoverLayer(g, data, x, yCee, yChina, yShare, bottomY, topHeight, bottomHeight, gap, innerWidth);
-}
-
-function drawTrendLine(g, data, lineGenerator, color, visible) {
-  const path = g.append("path")
-    .datum(data)
-    .attr("fill", "none")
-    .attr("stroke", color)
-    .attr("stroke-width", 3)
-    .attr("stroke-linecap", "round")
-    .attr("stroke-linejoin", "round")
-    .attr("opacity", visible ? 1 : 0.08)
-    .attr("d", lineGenerator);
-
-  if (data.length > 1 && visible) {
-    const length = path.node().getTotalLength();
-
-    path
-      .attr("stroke-dasharray", `${length} ${length}`)
-      .attr("stroke-dashoffset", length)
-      .transition()
-      .duration(700)
-      .ease(d3.easeCubicOut)
-      .attr("stroke-dashoffset", 0);
-  }
-}
-
-function drawTrendDots(g, data, x, y, yOffset, color, visible, accessor, className) {
-  g.selectAll(`.dot-${className}`)
-    .data(data)
-    .join("circle")
-    .attr("class", `dot-${className}`)
-    .attr("cx", d => x(String(d.year)))
-    .attr("cy", d => yOffset + y(accessor(d)))
-    .attr("r", 4.2)
-    .attr("fill", color)
-    .attr("stroke", "#ffffff")
-    .attr("stroke-width", 1.6)
-    .attr("opacity", visible ? 1 : 0.08);
-}
-
-function drawTrendHoverLayer(g, data, x, yCee, yChina, yShare, bottomY, topHeight, bottomHeight, gap, innerWidth) {
-  const step = data.length > 1
-    ? Math.abs(x(String(data[1].year)) - x(String(data[0].year)))
-    : 80;
-
-  const bandWidth = Math.min(64, step * 0.72);
-
-  const hoverBandTop = g.append("rect")
-    .attr("y", 0)
-    .attr("width", bandWidth)
-    .attr("height", topHeight)
-    .attr("fill", "#f1f5f9")
-    .attr("opacity", 0);
-
-  const hoverBandBottom = g.append("rect")
-    .attr("y", bottomY)
-    .attr("width", bandWidth)
-    .attr("height", bottomHeight)
-    .attr("fill", "#f1f5f9")
-    .attr("opacity", 0);
-
-  const hoverLineTop = g.append("line")
-    .attr("y1", 0)
-    .attr("y2", topHeight)
-    .attr("stroke", "#334155")
-    .attr("stroke-width", 1)
-    .attr("stroke-dasharray", "4 4")
-    .style("opacity", 0);
-
-  const hoverLineBottom = g.append("line")
-    .attr("y1", bottomY)
-    .attr("y2", bottomY + bottomHeight)
-    .attr("stroke", "#334155")
-    .attr("stroke-width", 1)
-    .attr("stroke-dasharray", "4 4")
-    .style("opacity", 0);
-
-  const hoverCee = makeHoverDot(g, COLORS.cee);
-  const hoverChina = makeHoverDot(g, COLORS.china);
-  const hoverShare = makeHoverDot(g, COLORS.share);
-
-  const tooltip = d3.select("body")
-    .selectAll(".story-tooltip")
-    .data([null])
-    .join("div")
-    .attr("class", "story-tooltip");
-
-  function nearestYear(mx) {
-    return data.reduce((a, b) =>
-      Math.abs(x(String(b.year)) - mx) < Math.abs(x(String(a.year)) - mx) ? b : a
+    d3.select('#ksj-macro-note').html(
+      `中东欧合作量由 <b>${fmt.int(first.cee)}</b> 增至 <b>${fmt.int(last.cee)}</b>；` +
+      `占比从 <b>${fmt.pct(first.proportion)}%</b> 至 <b>${fmt.pct(last.proportion)}%</b>。` +
+      `合作占比=中东欧合作量÷中国国际合作总量。`
     );
   }
 
-  function showFocus(d, event, selected) {
-    const px = x(String(d.year));
-
-    hoverBandTop.attr("x", px - bandWidth / 2).attr("opacity", 0.75);
-    hoverBandBottom.attr("x", px - bandWidth / 2).attr("opacity", 0.75);
-
-    hoverLineTop.attr("x1", px).attr("x2", px).style("opacity", 1);
-    hoverLineBottom.attr("x1", px).attr("x2", px).style("opacity", 1);
-
-    hoverCee
-      .attr("cx", px)
-      .attr("cy", yCee(d.cee))
-      .style("opacity", state.showCee ? 1 : 0);
-
-    hoverChina
-      .attr("cx", px)
-      .attr("cy", yChina(d.china))
-      .style("opacity", state.showChina ? 1 : 0);
-
-    hoverShare
-      .attr("cx", px)
-      .attr("cy", bottomY + yShare(d.share))
-      .style("opacity", state.showShare ? 1 : 0);
-
-    if (state.selectedYear === null || selected) {
-      state.scene = "trend";
-      updateSceneVisualState();
-      updateStoryForTrend(d, selected);
-    }
-
-    if (event) {
-      tooltip
-        .style("opacity", 1)
-        .style("left", `${event.pageX + 16}px`)
-        .style("top", `${event.pageY - 24}px`)
-        .html(`
-          <div style="font-weight:750;margin-bottom:4px;">${d.year} 年${selected ? " 已锁定" : ""}</div>
-          <div><span style="color:${COLORS.cee};">●</span> 中东欧合作论文量：${d.cee.toLocaleString()} 篇</div>
-          <div><span style="color:${COLORS.china};">●</span> 中国国际合作总量：${d.china.toLocaleString()} 篇</div>
-          <div><span style="color:${COLORS.share};">●</span> 中东欧合作占比：${d.share.toFixed(2)}%</div>
-          <div style="color:#94a3b8;margin-top:4px;">点击该年份可以锁定解释</div>
-        `);
-    }
+  function metricHTML(label, value, foot) {
+    return `
+      <div class="ksj-metric">
+        <div class="ksj-metric-label">${label}</div>
+        <div class="ksj-metric-value">${value}</div>
+        <div class="ksj-metric-foot">${foot}</div>
+      </div>
+    `;
   }
 
-  function hideFocus() {
-    if (state.selectedYear !== null) {
-      const selected = data.find(d => d.year === state.selectedYear);
-      if (selected) {
-        showFocus(selected, null, true);
-      }
-
-      tooltip.style("opacity", 0);
-      return;
-    }
-
-    hoverBandTop.attr("opacity", 0);
-    hoverBandBottom.attr("opacity", 0);
-    hoverLineTop.style("opacity", 0);
-    hoverLineBottom.style("opacity", 0);
-    hoverCee.style("opacity", 0);
-    hoverChina.style("opacity", 0);
-    hoverShare.style("opacity", 0);
-    tooltip.style("opacity", 0);
-
-    if (state.scene === "trend") {
-      updateStoryDefault();
-    }
+  function renderMacroChart() {
+    const el = document.getElementById('ksj-macro-chart');
+    if (!el) return;
+    const data = state.data.yearly;
+    const width = Math.max(980, el.clientWidth || 1120);
+    const height = 620;
+    drawShareLensTimeline(d3.select(el).html(''), data, width, height);
   }
 
-  if (state.selectedYear !== null) {
-    const selected = data.find(d => d.year === state.selectedYear);
-    if (selected) {
-      showFocus(selected, null, true);
-    }
-  }
+  function drawShareLensTimeline(box, data, width, height) {
+    const margin = { top: 96, right: 52, bottom: 76, left: 82 };
+    const innerW = width - margin.left - margin.right;
+    const innerH = height - margin.top - margin.bottom;
+    const first = data[0];
+    const last = data[data.length - 1];
+    const minShare = d3.min(data, d => d.proportion);
+    const maxShare = d3.max(data, d => d.proportion);
+    const maxCee = d3.max(data, d => d.cee);
+    const maxD = data.find(d => d.proportion === maxShare);
+    const minD = data.find(d => d.proportion === minShare);
 
-  g.append("rect")
-    .attr("width", innerWidth)
-    .attr("height", topHeight + gap + bottomHeight)
-    .attr("fill", "transparent")
-    .style("cursor", "crosshair")
-    .on("mousemove", function (event) {
-      const [mx] = d3.pointer(event, this);
-      const d = nearestYear(mx);
-      showFocus(d, event, state.selectedYear === d.year);
-    })
-    .on("click", function (event) {
-      const [mx] = d3.pointer(event, this);
-      const d = nearestYear(mx);
+    const svg = box.append('svg')
+      .attr('viewBox', `0 0 ${width} ${height}`)
+      .attr('role', 'img')
+      .attr('aria-label', 'CEE collaboration share within China international collaboration');
 
-      state.selectedYear = state.selectedYear === d.year ? null : d.year;
-      state.scene = "trend";
-      updateAllViews();
-    })
-    .on("mouseleave", hideFocus);
-}
+    const defs = svg.append('defs');
+    const shareGrad = defs.append('linearGradient')
+      .attr('id', `ksj-share-lens-grad-${width}`)
+      .attr('x1', '0%').attr('x2', '0%').attr('y1', '0%').attr('y2', '100%');
+    shareGrad.append('stop').attr('offset', '0%').attr('stop-color', '#8fc0ff').attr('stop-opacity', .24);
+    shareGrad.append('stop').attr('offset', '100%').attr('stop-color', '#edf6ff').attr('stop-opacity', .04);
 
-function makeHoverDot(g, color) {
-  return g.append("circle")
-    .attr("r", 7)
-    .attr("fill", color)
-    .attr("stroke", "#ffffff")
-    .attr("stroke-width", 2)
-    .style("opacity", 0);
-}
+    svg.append('text')
+      .attr('x', 26).attr('y', 32)
+      .attr('fill', '#172033')
+      .attr('font-size', 17)
+      .attr('font-weight', 950)
+      .text('年度合作占比');
 
-function getCountryTypeColor(type) {
-  return COUNTRY_TYPE_COLORS[type] || COLORS.muted;
-}
+    svg.append('text')
+      .attr('x', 26).attr('y', 57)
+      .attr('fill', '#667085')
+      .attr('font-size', 12)
+      .attr('font-weight', 760)
+      .text('纵轴为合作占比；圆点面积为年度合作量。');
 
-function getSortedCountryData() {
-  const data = [...countryData];
+    const g = svg.append('g').attr('transform', `translate(${margin.left},${margin.top})`);
+    const x = d3.scalePoint().domain(data.map(d => d.year)).range([0, innerW]).padding(.38);
+    const y = d3.scaleLinear()
+      .domain([Math.max(0, minShare - .16), maxShare + .22])
+      .nice()
+      .range([innerH, 0]);
+    const r = d3.scaleSqrt().domain([0, maxCee]).range([7, 17]);
 
-  if (state.countrySort === "period2") {
-    data.sort((a, b) => d3.descending(a.period2, b.period2));
-  }
+    g.append('g')
+      .attr('class', 'ksj-grid')
+      .call(d3.axisLeft(y).ticks(5).tickSize(-innerW).tickFormat(''));
 
-  if (state.countrySort === "growth") {
-    data.sort((a, b) => d3.descending(a.growthRate, b.growthRate));
-  }
+    const line = d3.line()
+      .x(d => x(d.year))
+      .y(d => y(d.proportion))
+      .curve(d3.curveMonotoneX);
+    const area = d3.area()
+      .x(d => x(d.year))
+      .y0(innerH)
+      .y1(d => y(d.proportion))
+      .curve(d3.curveMonotoneX);
 
-  if (state.countrySort === "change") {
-    data.sort((a, b) => d3.descending(a.change, b.change));
-  }
+    g.append('path')
+      .datum(data)
+      .attr('fill', `url(#ksj-share-lens-grad-${width})`)
+      .attr('d', area);
 
-  if (state.countrySort === "share") {
-    data.sort((a, b) => d3.descending(a.share, b.share));
-  }
+    g.append('path')
+      .datum(data)
+      .attr('fill', 'none')
+      .attr('stroke', '#73a9ee')
+      .attr('stroke-width', 3.8)
+      .attr('stroke-linecap', 'round')
+      .attr('d', line);
 
-  return data;
-}
+    const focus = g.append('g').attr('class', 'ksj-macro-focus').style('opacity', 0);
+    focus.append('line')
+      .attr('class', 'ksj-focus-line')
+      .attr('y1', 0).attr('y2', innerH)
+      .attr('stroke', '#f59e0b')
+      .attr('stroke-width', 2.1)
+      .attr('stroke-dasharray', '4 5');
+    focus.append('circle')
+      .attr('class', 'ksj-focus-ring')
+      .attr('r', 24)
+      .attr('fill', 'none')
+      .attr('stroke', '#f59e0b')
+      .attr('stroke-width', 2.8)
+      .attr('stroke-opacity', .55);
 
-function shouldShowCountry(d) {
-  if (state.selectedCountry === d.country) {
-    return true;
-  }
+    g.selectAll('.ksj-share-point')
+      .data(data)
+      .join('circle')
+      .attr('class', 'ksj-share-point')
+      .attr('data-year', d => d.year)
+      .attr('cx', d => x(d.year))
+      .attr('cy', d => y(d.proportion))
+      .attr('r', d => r(d.cee))
+      .attr('data-base-r', d => r(d.cee))
+      .attr('fill', '#ffffff')
+      .attr('stroke', '#73a9ee')
+      .attr('stroke-width', 3)
+      .attr('filter', 'drop-shadow(0 8px 14px rgba(36,111,206,.20))')
+      .on('mouseenter', (event, d) => { highlightMacroYear(d.year); renderMacroCard(d); showYearTooltip(event, d); })
+      .on('mousemove', (event, d) => { highlightMacroYear(d.year); renderMacroCard(d); showYearTooltip(event, d); })
+      .on('mouseleave', () => { hideTooltip(); })
+      .on('click', (event, d) => { highlightMacroYear(d.year); renderMacroCard(d); });
 
-  if (state.searchText) {
-    return d.country.toLowerCase().includes(state.searchText) ||
-      d.displayName.toLowerCase().includes(state.searchText);
-  }
-
-  if (state.countryFilter === "all") {
-    return true;
-  }
-
-  if (state.countryFilter === "top5") {
-    return d.ceeRank2 <= 5;
-  }
-
-  return d.type === state.countryFilter;
-}
-
-function updateStoryForCountry(d, selected) {
-  if (!d) return;
-
-  const totalPeriod2 = d3.sum(countryData, item => item.period2);
-  const top5 = [...countryData]
-    .sort((a, b) => d3.descending(a.period2, b.period2))
-    .slice(0, 5);
-
-  const top5Share = d3.sum(top5, item => item.period2) / totalPeriod2 * 100;
-  const rankChangeText = Number.isFinite(d.rank1) && Number.isFinite(d.rank2)
-    ? `第 ${d.rank1} 位 → 第 ${d.rank2} 位`
-    : `第 ${d.rank2} 位`;
-
-  renderHudCards([
-    {
-      label: selected ? "锁定国家" : "当前国家",
-      value: d.displayName,
-      note: selected ? "再次点击该国家可取消锁定" : "hover 国家可更新"
-    },
-    {
-      label: "2011–2015",
-      value: `${d.period1.toLocaleString()} 篇`,
-      note: "前期合作量"
-    },
-    {
-      label: "2016–2020",
-      value: `${d.period2.toLocaleString()} 篇`,
-      note: "后期合作量"
-    },
-    {
-      label: "增长率",
-      value: `${d.growthRate.toFixed(1)}%`,
-      note: `增长量 +${d.change.toLocaleString()} 篇`
-    },
-    {
-      label: "后期占比",
-      value: `${d.share.toFixed(1)}%`,
-      note: `Top5 总占比 ${top5Share.toFixed(1)}%`
-    }
-  ]);
-
-  let typeSentence = "";
-
-  if (d.type === "核心合作国") {
-    typeSentence = `${d.displayName} 后期发文量较高，是中东欧合作中的核心国家。`;
-  } else if (d.type === "增长追赶国") {
-    typeSentence = `${d.displayName} 前期基数较低，但后期增长率明显，属于追赶型国家。`;
-  } else if (d.type === "长尾国家") {
-    typeSentence = `${d.displayName} 后期规模仍然较小，位于合作结构的长尾部分。`;
-  } else {
-    typeSentence = `${d.displayName} 呈现稳定增长，但规模和增长率没有进入最突出区间。`;
-  }
-
-  updateInsight(`
-    <strong>${selected ? "锁定国家说明：" : "当前解释："}</strong>
-    ${typeSentence}
-    它在2016–2020阶段占中东欧16国合作总量的
-    <strong>${d.share.toFixed(1)}%</strong>，全球排名变化为
-    <strong>${rankChangeText}</strong>。
-    <span class="linked-chip">联动提示：选择国家后，可回到第三步观察核心国家集中度</span>
-  `);
-}
-
-function drawCountryDumbbell(data) {
-  const container = d3.select("#country-dumbbell-chart");
-  container.selectAll("*").remove();
-
-  if (!data.length) return;
-
-  const width = container.node().clientWidth || 1000;
-
-  const margin = {
-    top: 50,
-    right: 160,
-    bottom: 50,
-    left: 120
-  };
-
-  const rowHeight = 36;
-  const height = margin.top + margin.bottom + data.length * rowHeight;
-  const innerWidth = width - margin.left - margin.right;
-  const innerHeight = height - margin.top - margin.bottom;
-
-  const svg = container
-    .append("svg")
-    .attr("width", width)
-    .attr("height", height)
-    .style("max-width", "100%")
-    .style("font-family", "Inter, Arial, sans-serif");
-
-  const g = svg.append("g")
-    .attr("transform", `translate(${margin.left}, ${margin.top})`);
-
-  const x = d3.scaleLinear()
-    .domain([0, d3.max(data, d => Math.max(d.period1, d.period2)) * 1.12])
-    .nice()
-    .range([0, innerWidth]);
-
-  const y = d3.scaleBand()
-    .domain(data.map(d => d.displayName))
-    .range([0, innerHeight])
-    .padding(0.34);
-
-  const lineWidth = d3.scaleSqrt()
-    .domain(d3.extent(data, d => Math.max(d.change, 1)))
-    .range([2.2, 7]);
-
-  g.append("g")
-    .call(d3.axisTop(x).ticks(5).tickFormat(d3.format(",")))
-    .call(g => g.select(".domain").attr("stroke", "#cbd5e1"))
-    .call(g => g.selectAll("text").attr("fill", COLORS.subtext).attr("font-size", 11));
-
-  g.append("g")
-    .call(d3.axisTop(x).ticks(5).tickSize(-innerHeight).tickFormat(""))
-    .selectAll("line")
-    .attr("stroke", COLORS.grid)
-    .attr("stroke-dasharray", "3 3");
-
-  g.append("g")
-    .call(d3.axisLeft(y))
-    .call(g => g.select(".domain").remove())
-    .call(g => g.selectAll("text")
-      .attr("fill", "#475569")
-      .attr("font-size", 12)
-      .attr("font-weight", label => {
-        const item = data.find(row => row.displayName === label);
-        return item && shouldShowCountry(item) ? 650 : 400;
-      }));
-
-  g.append("text")
-    .attr("x", 0)
-    .attr("y", -32)
-    .attr("font-size", 14)
-    .attr("font-weight", 750)
-    .attr("fill", COLORS.text)
-    .text("两个阶段合作论文量对比");
-
-  g.append("text")
-    .attr("x", innerWidth)
-    .attr("y", -32)
-    .attr("text-anchor", "end")
-    .attr("font-size", 12)
-    .attr("fill", COLORS.subtext)
-    .text("连线越粗表示增长量越大");
-
-  const rows = g.selectAll(".country-row")
-    .data(data, d => d.country)
-    .join("g")
-    .attr("class", "country-row")
-    .attr("transform", d => `translate(0, ${y(d.displayName) + y.bandwidth() / 2})`)
-    .style("cursor", "pointer")
-    .attr("opacity", d => shouldShowCountry(d) ? 1 : 0.14);
-
-  rows.append("rect")
-    .attr("x", 0)
-    .attr("y", -rowHeight / 2 + 2)
-    .attr("width", innerWidth)
-    .attr("height", rowHeight - 4)
-    .attr("rx", 8)
-    .attr("fill", "#f8fafc")
-    .attr("opacity", d => d.country === state.selectedCountry ? 0.95 : 0);
-
-  rows.append("line")
-    .attr("x1", d => x(d.period1))
-    .attr("x2", d => x(d.period2))
-    .attr("y1", 0)
-    .attr("y2", 0)
-    .attr("stroke", d => getCountryTypeColor(d.type))
-    .attr("stroke-width", d =>
-      d.country === state.selectedCountry
-        ? lineWidth(d.change) + 2
-        : lineWidth(d.change)
-    )
-    .attr("stroke-linecap", "round");
-
-  rows.append("circle")
-    .attr("cx", d => x(d.period1))
-    .attr("cy", 0)
-    .attr("r", 5)
-    .attr("fill", "#e2e8f0")
-    .attr("stroke", "#ffffff")
-    .attr("stroke-width", 1.5);
-
-  rows.append("circle")
-    .attr("cx", d => x(d.period2))
-    .attr("cy", 0)
-    .attr("r", d => d.country === state.selectedCountry ? 8 : 6)
-    .attr("fill", d => getCountryTypeColor(d.type))
-    .attr("stroke", "#ffffff")
-    .attr("stroke-width", 1.5);
-
-  rows.append("text")
-    .attr("x", d => x(d.period2) + 10)
-    .attr("y", 4)
-    .attr("font-size", 11)
-    .attr("fill", COLORS.subtext)
-    .text(d => `+${d.change.toLocaleString()}`);
-
-  const tooltip = d3.select("body")
-    .selectAll(".story-tooltip")
-    .data([null])
-    .join("div")
-    .attr("class", "story-tooltip");
-
-  rows
-    .on("mousemove", function (event, d) {
-      d3.select(this).attr("opacity", 1);
-
-      d3.select(this).select("rect")
-        .attr("opacity", 0.95);
-
-      d3.select(this).select("line")
-        .attr("stroke-width", lineWidth(d.change) + 2);
-
-      d3.select(this).selectAll("circle")
-        .attr("r", 8);
-
-      if (state.selectedCountry === null || state.selectedCountry === d.country) {
-        state.scene = "country";
-        updateSceneVisualState();
-        updateStoryForCountry(d, state.selectedCountry === d.country);
-      }
-
-      const rankChangeText = Number.isFinite(d.rank1) && Number.isFinite(d.rank2)
-        ? `第 ${d.rank1} 位 → 第 ${d.rank2} 位`
-        : `第 ${d.rank2} 位`;
-
-      tooltip
-        .style("opacity", 1)
-        .style("left", `${event.pageX + 16}px`)
-        .style("top", `${event.pageY - 24}px`)
-        .html(`
-          <div style="font-weight:750;margin-bottom:4px;">
-            ${d.displayName}${state.selectedCountry === d.country ? " 已锁定" : ""}
-          </div>
-          <div>2011–2015：${d.period1.toLocaleString()} 篇</div>
-          <div>2016–2020：${d.period2.toLocaleString()} 篇</div>
-          <div>增长量：+${d.change.toLocaleString()} 篇</div>
-          <div>增长率：${d.growthRate.toFixed(1)}%</div>
-          <div>后期占16国总量：${d.share.toFixed(1)}%</div>
-          <div>增长贡献：${d.growthContribution.toFixed(1)}%</div>
-          <div>全球排名变化：${rankChangeText}</div>
-          <div>国家类型：<span style="color:${getCountryTypeColor(d.type)};font-weight:750;">${d.type}</span></div>
-          <div style="color:#94a3b8;margin-top:4px;">点击国家可以锁定解释</div>
-        `);
-    })
-    .on("mouseleave", function (event, d) {
-      d3.select(this)
-        .attr("opacity", shouldShowCountry(d) ? 1 : 0.14);
-
-      d3.select(this).select("rect")
-        .attr("opacity", d.country === state.selectedCountry ? 0.95 : 0);
-
-      d3.select(this).select("line")
-        .attr("stroke-width", d.country === state.selectedCountry
-          ? lineWidth(d.change) + 2
-          : lineWidth(d.change));
-
-      d3.select(this).selectAll("circle")
-        .attr("r", d.country === state.selectedCountry ? 8 : 6);
-
-      tooltip.style("opacity", 0);
-
-      if (state.scene === "country") {
-        updateStoryDefault();
-      }
-    })
-    .on("click", function (event, d) {
-      state.selectedCountry = state.selectedCountry === d.country ? null : d.country;
-      state.scene = "country";
-      updateAllViews();
+    const labels = [first, maxD, last].filter((d, i, arr) => d && arr.findIndex(x => x.year === d.year) === i);
+    labels.forEach((d) => {
+      const isLast = d.year === last.year;
+      const isFirst = d.year === first.year;
+      const textAnchor = isLast ? 'end' : isFirst ? 'start' : 'middle';
+      const dx = isLast ? -8 : isFirst ? 8 : 0;
+      const dy = isFirst ? 30 : -20;
+      g.append('text')
+        .attr('x', x(d.year) + dx)
+        .attr('y', y(d.proportion) + dy)
+        .attr('text-anchor', textAnchor)
+        .attr('fill', '#172033')
+        .attr('font-size', 12)
+        .attr('font-weight', 920)
+        .text(`${d.year}：${fmt.pct(d.proportion)}%`);
     });
-}
 
-function getTopNVisibleSeries() {
-  if (state.concentrationMode === "period1") {
-    return [topNPeriod1];
+    g.append('g')
+      .attr('class', 'ksj-axis')
+      .attr('transform', `translate(0,${innerH})`)
+      .call(d3.axisBottom(x).tickSizeOuter(0));
+    g.append('g')
+      .attr('class', 'ksj-axis')
+      .call(d3.axisLeft(y).ticks(5).tickFormat(d => `${d}%`));
+
+    g.append('text')
+      .attr('x', -innerH / 2)
+      .attr('y', -55)
+      .attr('transform', 'rotate(-90)')
+      .attr('text-anchor', 'middle')
+      .attr('fill', '#667085')
+      .attr('font-size', 12)
+      .attr('font-weight', 850)
+      .text('合作占比');
+
+    g.append('text')
+      .attr('x', innerW / 2)
+      .attr('y', innerH + 48)
+      .attr('text-anchor', 'middle')
+      .attr('fill', '#667085')
+      .attr('font-size', 12)
+      .attr('font-weight', 850)
+      .text('年份');
+
+    const overlay = g.append('g').attr('class', 'ksj-overlay-layer');
+    overlay.selectAll('rect')
+      .data(data)
+      .join('rect')
+      .attr('x', d => x(d.year) - Math.max(24, innerW / data.length / 2))
+      .attr('y', 0)
+      .attr('width', Math.max(48, innerW / data.length))
+      .attr('height', innerH)
+      .attr('fill', 'transparent')
+      .style('cursor', 'pointer')
+      .on('mouseenter', (event, d) => { highlightMacroYear(d.year); renderMacroCard(d); showYearTooltip(event, d); })
+      .on('mousemove', (event, d) => { highlightMacroYear(d.year); renderMacroCard(d); showYearTooltip(event, d); })
+      .on('mouseleave', hideTooltip)
+      .on('click', (event, d) => { highlightMacroYear(d.year); renderMacroCard(d); });
+
+    svg.append('g')
+      .attr('class', 'ksj-mini-legend')
+      .attr('transform', `translate(${margin.left},${height - 20})`)
+      .call(gLegend => {
+        gLegend.append('circle').attr('cx', 0).attr('cy', -5).attr('r', 7).attr('fill', '#fff').attr('stroke', '#73a9ee').attr('stroke-width', 3);
+        gLegend.append('text').attr('x', 14).attr('y', -1).attr('fill', '#667085').attr('font-size', 12).attr('font-weight', 780).text('圆点面积：中东欧合作量');
+        gLegend.append('line').attr('x1', 230).attr('x2', 263).attr('y1', -5).attr('y2', -5).attr('stroke', '#73a9ee').attr('stroke-width', 4).attr('stroke-linecap', 'round');
+        gLegend.append('text').attr('x', 274).attr('y', -1).attr('fill', '#667085').attr('font-size', 12).attr('font-weight', 780).text('蓝线：合作占比');
+      });
+
+    svg.property('ksjXScale', x).property('ksjYScale', y);
+    highlightMacroYear(last.year);
   }
 
-  if (state.concentrationMode === "period2") {
-    return [topNPeriod2];
-  }
+  function renderMacroCard(d) {
+    const el = d3.select('#ksj-macro-card');
+    if (el.empty()) return;
+    const data = state.data.yearly;
+    const first = data[0] || d;
+    const last = data[data.length - 1] || d;
+    const maxShare = d3.max(data, x => x.proportion);
+    const maxD = data.find(x => x.proportion === maxShare) || last;
+    const minShare = d3.min(data, x => x.proportion);
+    const minD = data.find(x => x.proportion === minShare) || first;
 
-  return [topNPeriod1, topNPeriod2];
-}
+    if (!d) {
+      el.html(`
+        <div class="ksj-mini-title">年度指标</div>
+        <div class="ksj-card-big-value">${fmt.pct(last.proportion)}%</div>
+        <div class="ksj-muted">
+          合作占比用于衡量中东欧合作在中国国际合作中的相对权重。公式为：<b>中东欧合作量 ÷ 中国国际合作总量 × 100%</b>。
+        </div>
 
-function stopTopNAnimation() {
-  if (playTimer) {
-    clearInterval(playTimer);
-    playTimer = null;
-  }
+        <div class="ksj-explain-box">
+          <div class="ksj-explain-title">指标说明</div>
+          <p>占比越高，说明中东欧合作在中国国际合作中的相对权重越高。</p>
+          <p>该指标为相对比例，应与合作量一起解读。</p>
+        </div>
 
-  d3.select("#topn-play").text("播放累计过程");
-}
-
-function playTopNAnimation() {
-  const maxRank = countryData.length;
-
-  if (playTimer) {
-    stopTopNAnimation();
-    return;
-  }
-
-  state.focusMode = "custom";
-  state.selectedRank = null;
-  state.focusRank = 1;
-  state.scene = "concentration";
-
-  d3.selectAll(".concentration-focus-btn").classed("active", false);
-  d3.select("#topn-play").text("暂停播放");
-
-  playTimer = setInterval(() => {
-    d3.select("#topn-slider").property("value", state.focusRank);
-    d3.select("#topn-value").text(`Top${state.focusRank}`);
-
-    updateAllViews();
-
-    if (state.focusRank >= maxRank) {
-      stopTopNAnimation();
+        <div class="ksj-country-grid">
+          ${countryStatHTML('基期占比', `${fmt.pct(first.proportion)}%`)}
+          ${countryStatHTML('末期占比', `${fmt.pct(last.proportion)}%`)}
+          ${countryStatHTML('最高年份', `${maxD.year}年`)}
+          ${countryStatHTML('最低年份', `${minD.year}年`)}
+        </div>
+      `);
       return;
     }
 
-    state.focusRank += 1;
-  }, 650);
-}
+    const firstGrowth = first.cee ? (d.cee / first.cee - 1) : 0;
+    const calcShare = d.china ? d.cee / d.china * 100 : d.proportion;
+    const shareChange = d.proportion - first.proportion;
+    const approxPer100 = d.proportion;
 
-function updateStoryForTopN(rank, selected) {
-  const p1 = topNPeriod1.find(d => d.rank === rank);
-  const p2 = topNPeriod2.find(d => d.rank === rank);
+    el.html(`
+      <div class="ksj-mini-title">${d.year} 年度指标</div>
+      <div class="ksj-card-big-value">${fmt.pct(d.proportion)}%</div>
 
-  if (!p1 || !p2) return;
+      <div class="ksj-explain-box">
+        <div class="ksj-explain-title">合作占比</div>
+        <p>
+          合作占比表示中东欧合作量在中国国际合作总量中的比例。
+        </p>
+      </div>
 
-  const change = p2.cumulativeShare - p1.cumulativeShare;
-  const p1Tail = 100 - p1.cumulativeShare;
-  const p2Tail = 100 - p2.cumulativeShare;
-  const tailChange = p2Tail - p1Tail;
+      <div class="ksj-formula-steps">
+        <div class="ksj-formula-row">
+          <span>计算公式</span>
+          <b>合作占比=中东欧合作量÷中国国际合作总量×100%</b>
+        </div>
+        <div class="ksj-formula-row">
+          <span>${d.year}年数据</span>
+          <b>${fmt.int(d.cee)} ÷ ${fmt.int(d.china)} × 100% = ${fmt.pct2(calcShare)}%</b>
+        </div>
+      </div>
 
-  const p2Names = p2.countryNames.slice(0, 8).join("、");
+      <div class="ksj-country-grid">
+        ${countryStatHTML('中东欧合作量', `${fmt.int(d.cee)} 篇`)}
+        ${countryStatHTML('中国国际合作总量', `${fmt.int(d.china)} 篇`)}
+        ${countryStatHTML('合作占比', `${fmt.pct(d.proportion)}%`)}
+        ${countryStatHTML('较基期变化', `${d3.format('+.2f')(shareChange)} 个百分点`)}
+      </div>
 
-  renderHudCards([
-    {
-      label: selected ? "锁定位置" : "当前关注",
-      value: state.focusMode === "tail" && rank === 5 ? "Top5之后" : `Top${rank}`,
-      note: selected ? "再次点击该列可取消锁定" : "hover 或拖动滑块可更新"
-    },
-    {
-      label: "2011–2015累计",
-      value: `${p1.cumulativeShare.toFixed(1)}%`,
-      note: `Top${rank} 国家合计`
-    },
-    {
-      label: "2016–2020累计",
-      value: `${p2.cumulativeShare.toFixed(1)}%`,
-      note: `Top${rank} 国家合计`
-    },
-    {
-      label: "累计占比变化",
-      value: formatChange(change),
-      note: "后期减前期"
-    },
-    {
-      label: "后期长尾占比",
-      value: `${p2Tail.toFixed(1)}%`,
-      note: `Top${rank}之后`
-    }
-  ]);
-
-  if (state.focusMode === "tail") {
-    updateInsight(`
-      <strong>${selected ? "锁定位置说明：" : "当前解释："}</strong>
-      Top${rank}之后代表长尾国家。2011–2015阶段长尾占比为
-      <strong>${p1Tail.toFixed(1)}%</strong>，2016–2020阶段为
-      <strong>${p2Tail.toFixed(1)}%</strong>，变化为
-      <strong>${formatChange(tailChange)}</strong>。
-      长尾占比上升说明更多非核心国家参与进来，结构更均衡。
+      <div class="ksj-explain-box">
+        <div class="ksj-explain-title">结果说明</div>
+        <p>
+          ${d.year} 年，中国每 100 篇国际合作论文中，约有 <b>${fmt.pct2(approxPer100)} 篇</b>
+          为中国—中东欧合作论文。
+        </p>
+        <p>
+          较基期，该年度合作占比${shareChange >= 0 ? '提升' : '回落'}；
+          中东欧合作量较基期${firstGrowth >= 0 ? '增长' : '下降'}了
+          <b>${fmt.pct(Math.abs(firstGrowth))}%</b>。
+        </p>
+      </div>
     `);
-    return;
   }
 
-  let conclusion = "变化较小";
-  if (change > 0.5) {
-    conclusion = "后期更集中在头部国家";
-  } else if (change < -0.5) {
-    conclusion = "后期略微更均衡";
+
+  function showYearTooltip(event, d) {
+    const calcShare = d.china ? d.cee / d.china * 100 : d.proportion;
+    const html = `
+      <div class="ksj-tooltip-title">${d.year}</div>
+      <div class="ksj-tooltip-row"><span>中东欧合作量</span><b>${fmt.int(d.cee)}</b></div>
+      <div class="ksj-tooltip-row"><span>中国国际合作总量</span><b>${fmt.int(d.china)}</b></div>
+      <div class="ksj-tooltip-row"><span>合作占比</span><b>${fmt.pct(d.proportion)}%</b></div>
+      <div style="margin-top:6px;color:#cbd5e1;font-size:12px;line-height:1.45;">占比 = ${fmt.int(d.cee)} ÷ ${fmt.int(d.china)} × 100 = ${fmt.pct2(calcShare)}%。</div>
+    `;
+    moveTooltip(event, html);
   }
 
-  updateInsight(`
-    <strong>${selected ? "锁定位置说明：" : "当前解释："}</strong>
-    Top${rank} 国家在2016–2020阶段累计贡献
-    <strong>${p2.cumulativeShare.toFixed(1)}%</strong>，
-    相比2011–2015阶段变化 <strong>${formatChange(change)}</strong>。
-    这说明 <strong>${conclusion}</strong>。
-    后期Top${rank}国家包括：<strong>${p2Names}</strong>。
-  `);
 
-  drawTopNCountryList(rank);
-}
-
-function drawTopNCountryList(rank) {
-  const p1 = topNPeriod1.find(d => d.rank === rank);
-  const p2 = topNPeriod2.find(d => d.rank === rank);
-
-  if (!p1 || !p2) return;
-
-  const p1Names = p1.countryNames.slice(0, rank);
-  const p2Names = p2.countryNames.slice(0, rank);
-
-  const maxRows = Math.max(p1Names.length, p2Names.length);
-
-  const rows = d3.range(maxRows).map(i => ({
-    rank: i + 1,
-    p1: p1Names[i] || "",
-    p2: p2Names[i] || ""
-  }));
-
-  d3.select("#topn-country-list").html(`
-    <table class="small-table">
-      <thead>
-        <tr>
-          <th>排名</th>
-          <th>2011–2015 Top${rank}</th>
-          <th>2016–2020 Top${rank}</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${rows.map(row => `
-          <tr>
-            <td>${row.rank}</td>
-            <td>${row.p1}</td>
-            <td>${row.p2}</td>
-          </tr>
-        `).join("")}
-      </tbody>
-    </table>
-  `);
-}
-
-function drawTopNConcentrationChart() {
-  const container = d3.select("#country-concentration-chart");
-  container.selectAll("*").remove();
-
-  const seriesList = getTopNVisibleSeries();
-  const focusRank = state.selectedRank || state.focusRank;
-  const maxRank = countryData.length;
-
-  const width = container.node().clientWidth || 1000;
-
-  const margin = {
-    top: 52,
-    right: 76,
-    bottom: 76,
-    left: 76
-  };
-
-  const height = 520;
-  const innerWidth = width - margin.left - margin.right;
-  const innerHeight = height - margin.top - margin.bottom;
-
-  const svg = container
-    .append("svg")
-    .attr("width", width)
-    .attr("height", height)
-    .style("max-width", "100%")
-    .style("font-family", "Inter, Arial, sans-serif");
-
-  const g = svg.append("g")
-    .attr("transform", `translate(${margin.left}, ${margin.top})`);
-
-  const x = d3.scaleLinear()
-    .domain([0, maxRank])
-    .range([0, innerWidth]);
-
-  const y = d3.scaleLinear()
-    .domain([0, 100])
-    .range([innerHeight, 0]);
-
-  const ranks = d3.range(1, maxRank + 1);
-
-  g.append("g")
-    .call(d3.axisLeft(y).ticks(5).tickSize(-innerWidth).tickFormat(""))
-    .selectAll("line")
-    .attr("stroke", COLORS.grid)
-    .attr("stroke-dasharray", "3 3");
-
-  g.append("g")
-    .attr("transform", `translate(0, ${innerHeight})`)
-    .call(
-      d3.axisBottom(x)
-        .tickValues(ranks)
-        .tickFormat(d => `Top${d}`)
-    )
-    .call(g => g.select(".domain").attr("stroke", "#cbd5e1"))
-    .call(g => g.selectAll("text")
-      .attr("fill", COLORS.subtext)
-      .attr("font-size", 10)
-      .attr("text-anchor", "end")
-      .attr("transform", "rotate(-35)")
-      .attr("dx", "-0.6em")
-      .attr("dy", "0.2em"));
-
-  g.append("g")
-    .call(d3.axisLeft(y).ticks(5).tickFormat(d => `${d}%`))
-    .call(g => g.select(".domain").attr("stroke", "#cbd5e1"))
-    .call(g => g.selectAll("text").attr("fill", COLORS.subtext).attr("font-size", 11));
-
-  g.append("text")
-    .attr("x", innerWidth / 2)
-    .attr("y", innerHeight + 58)
-    .attr("text-anchor", "middle")
-    .attr("font-size", 12)
-    .attr("fill", COLORS.subtext)
-    .text("TopN 国家");
-
-  g.append("text")
-    .attr("x", -innerHeight / 2)
-    .attr("y", -50)
-    .attr("transform", "rotate(-90)")
-    .attr("text-anchor", "middle")
-    .attr("font-size", 12)
-    .attr("fill", COLORS.subtext)
-    .text("累计合作论文占比");
-
-  g.append("text")
-    .attr("x", 0)
-    .attr("y", -26)
-    .attr("font-size", 14)
-    .attr("font-weight", 750)
-    .attr("fill", COLORS.text)
-    .text("TopN 累计贡献曲线");
-
-  const line = d3.line()
-    .x(d => x(d.rank))
-    .y(d => y(d.cumulativeShare))
-    .curve(d3.curveMonotoneX);
-
-  const equalData = d3.range(0, maxRank + 1).map(rank => ({
-    rank,
-    cumulativeShare: rank / maxRank * 100
-  }));
-
-  g.append("path")
-    .datum(equalData)
-    .attr("fill", "none")
-    .attr("stroke", COLORS.muted)
-    .attr("stroke-width", 2)
-    .attr("stroke-dasharray", "6 6")
-    .attr("d", line);
-
-  g.append("text")
-    .attr("x", x(maxRank * 0.68))
-    .attr("y", y(70))
-    .attr("font-size", 11)
-    .attr("fill", "#94a3b8")
-    .text("均衡参考线");
-
-  if (state.focusMode === "tail") {
-    g.append("rect")
-      .attr("x", x(5))
-      .attr("y", 0)
-      .attr("width", Math.max(0, x(maxRank) - x(5)))
-      .attr("height", innerHeight)
-      .attr("fill", "#dcfce7")
-      .attr("opacity", 0.4);
-
-    g.append("text")
-      .attr("x", x(5) + 10)
-      .attr("y", 18)
-      .attr("font-size", 11)
-      .attr("fill", "#166534")
-      .attr("font-weight", 750)
-      .text("长尾国家区域：Top5 之后");
-  }
-
-  const areaData = d3.range(0, maxRank + 1).map(rank => {
-    const p1 = topNPeriod1.find(d => d.rank === rank);
-    const p2 = topNPeriod2.find(d => d.rank === rank);
-
-    return {
-      rank,
-      lower: Math.min(p1 ? p1.cumulativeShare : 0, p2 ? p2.cumulativeShare : 0),
-      upper: Math.max(p1 ? p1.cumulativeShare : 0, p2 ? p2.cumulativeShare : 0)
-    };
-  });
-
-  const diffArea = d3.area()
-    .x(d => x(d.rank))
-    .y0(d => y(d.lower))
-    .y1(d => y(d.upper))
-    .curve(d3.curveMonotoneX);
-
-  if (state.concentrationMode === "both") {
-    g.append("path")
-      .datum(areaData)
-      .attr("fill", "#e0f2fe")
-      .attr("opacity", 0.45)
-      .attr("d", diffArea);
-
-    g.append("text")
-      .attr("x", x(Math.min(maxRank - 2, 8)))
-      .attr("y", y(88))
-      .attr("font-size", 11)
-      .attr("fill", "#64748b")
-      .text("蓝橙差距表示两阶段集中度变化");
-  }
-
-  seriesList.forEach(series => {
-    const color = series[0].stage === "period1"
-      ? COLORS.period1
-      : COLORS.period2;
-
-    const path = g.append("path")
-      .datum(series)
-      .attr("fill", "none")
-      .attr("stroke", color)
-      .attr("stroke-width", 3.2)
-      .attr("stroke-linecap", "round")
-      .attr("stroke-linejoin", "round")
-      .attr("d", line);
-
-    const length = path.node().getTotalLength();
-
-    path
-      .attr("stroke-dasharray", `${length} ${length}`)
-      .attr("stroke-dashoffset", length)
-      .transition()
-      .duration(700)
-      .ease(d3.easeCubicOut)
-      .attr("stroke-dashoffset", 0);
-  });
-
-  const allPoints = seriesList.flat().filter(d => d.rank > 0);
-
-  const hoverColumn = g.append("rect")
-    .attr("y", 0)
-    .attr("width", innerWidth / maxRank)
-    .attr("height", innerHeight)
-    .attr("rx", 8)
-    .attr("fill", "#f1f5f9")
-    .attr("opacity", 0);
-
-  const hoverLine = g.append("line")
-    .attr("y1", 0)
-    .attr("y2", innerHeight)
-    .attr("stroke", "#334155")
-    .attr("stroke-width", 1)
-    .attr("stroke-dasharray", "4 4")
-    .style("opacity", 0);
-
-  const points = g.selectAll(".topn-point")
-    .data(allPoints, d => `${d.stage}-${d.rank}`)
-    .join("circle")
-    .attr("class", "topn-point")
-    .attr("cx", d => x(d.rank))
-    .attr("cy", d => y(d.cumulativeShare))
-    .attr("r", d => {
-      if (state.selectedRank === d.rank) return 8;
-      if (d.rank === focusRank) return 7;
-      return 4.5;
-    })
-    .attr("fill", d => {
-      if (state.selectedRank === d.rank) return COLORS.highlight;
-      if (d.rank === focusRank) return COLORS.highlight;
-      return d.stage === "period1" ? COLORS.period1 : COLORS.period2;
-    })
-    .attr("stroke", "#ffffff")
-    .attr("stroke-width", 1.7)
-    .attr("opacity", d => d.rank === focusRank || state.selectedRank === d.rank ? 1 : 0.78);
-
-  drawTopNFocusLabel(g, x, y, focusRank);
-
-  const tooltip = d3.select("body")
-    .selectAll(".story-tooltip")
-    .data([null])
-    .join("div")
-    .attr("class", "story-tooltip");
-
-      drawTopNCountryList(focusRank);
-
-  const columnWidth = innerWidth / maxRank;
-
-  const hitLayer = g.selectAll(".topn-hit")
-    .data(ranks)
-    .join("rect")
-    .attr("class", "topn-hit")
-    .attr("x", d => Math.max(0, Math.min(innerWidth - columnWidth, x(d) - columnWidth / 2)))
-    .attr("y", 0)
-    .attr("width", columnWidth)
-    .attr("height", innerHeight)
-    .attr("fill", "transparent")
-    .style("cursor", "pointer");
-
-  hitLayer
-    .on("mousemove", function (event, rank) {
-      const p1 = topNPeriod1.find(d => d.rank === rank);
-      const p2 = topNPeriod2.find(d => d.rank === rank);
-
-      if (!p1 || !p2) return;
-
-      const columnX = Math.max(0, Math.min(innerWidth - columnWidth, x(rank) - columnWidth / 2));
-
-      hoverColumn
-        .attr("x", columnX)
-        .attr("opacity", 0.85);
-
-      hoverLine
-        .attr("x1", x(rank))
-        .attr("x2", x(rank))
-        .style("opacity", 1);
-
-      points
-        .attr("r", d => {
-          if (d.rank === rank) return 9;
-          if (state.selectedRank === d.rank) return 8;
-          if (d.rank === focusRank) return 7;
-          return 4.5;
-        })
-        .attr("fill", d => {
-          if (d.rank === rank) return COLORS.highlight;
-          if (state.selectedRank === d.rank) return COLORS.highlight;
-          if (d.rank === focusRank) return COLORS.highlight;
-          return d.stage === "period1" ? COLORS.period1 : COLORS.period2;
-        })
-        .attr("opacity", d => d.rank === rank || d.rank === focusRank || state.selectedRank === d.rank ? 1 : 0.5);
-
-      if (state.selectedRank === null || state.selectedRank === rank) {
-        state.scene = "concentration";
-        updateSceneVisualState();
-        updateStoryForTopN(rank, state.selectedRank === rank);
-      }
-
-      const change = p2.cumulativeShare - p1.cumulativeShare;
-      const p2Names = p2.countryNames.slice(0, 8).join("、");
-
-      tooltip
-        .style("opacity", 1)
-        .style("left", `${event.pageX + 16}px`)
-        .style("top", `${event.pageY - 24}px`)
-        .html(`
-          <div style="font-weight:750;margin-bottom:4px;">
-            Top${rank} 累计贡献${state.selectedRank === rank ? " 已锁定" : ""}
-          </div>
-          <div><span style="color:${COLORS.period1};">●</span> 2011–2015：${p1.cumulativeShare.toFixed(1)}%</div>
-          <div><span style="color:${COLORS.period2};">●</span> 2016–2020：${p2.cumulativeShare.toFixed(1)}%</div>
-          <div>变化：${formatChange(change)}</div>
-          <div>后期当前进入国家：${p2.currentCountry}</div>
-          <div>后期累计国家：${p2Names}</div>
-          <div style="color:#94a3b8;margin-top:4px;">点击该列可以锁定解释</div>
-        `);
-    })
-    .on("mouseleave", function () {
-      hoverColumn.attr("opacity", 0);
-      hoverLine.style("opacity", 0);
-      tooltip.style("opacity", 0);
-
-      points
-        .attr("r", d => {
-          if (state.selectedRank === d.rank) return 8;
-          if (d.rank === focusRank) return 7;
-          return 4.5;
-        })
-        .attr("fill", d => {
-          if (state.selectedRank === d.rank) return COLORS.highlight;
-          if (d.rank === focusRank) return COLORS.highlight;
-          return d.stage === "period1" ? COLORS.period1 : COLORS.period2;
-        })
-        .attr("opacity", d => d.rank === focusRank || state.selectedRank === d.rank ? 1 : 0.78);
-
-      if (state.scene === "concentration") {
-        updateStoryDefault();
-      }
-    })
-    .on("click", function (event, rank) {
-      state.selectedRank = state.selectedRank === rank ? null : rank;
-      state.scene = "concentration";
-
-      stopTopNAnimation();
-      updateAllViews();
+  function highlightMacroYear(year) {
+    d3.selectAll('.ksj-share-point')
+      .classed('active-year', d => +d.year === +year)
+      .attr('stroke-width', d => +d.year === +year ? 5.8 : 2.8)
+      .attr('fill', d => +d.year === +year ? '#fff7ed' : '#ffffff')
+      .attr('r', function(d) {
+        const base = +d3.select(this).attr('data-base-r') || 8;
+        return +d.year === +year ? base + 3.2 : base;
+      });
+    d3.selectAll('.ksj-heat-cell').classed('active', function() {
+      return +this.dataset.year === +year;
     });
-}
-
-function drawTopNFocusLabel(g, x, y, focusRank) {
-  const p1 = topNPeriod1.find(d => d.rank === focusRank);
-  const p2 = topNPeriod2.find(d => d.rank === focusRank);
-
-  if (!p1 || !p2) return;
-
-  const change = p2.cumulativeShare - p1.cumulativeShare;
-  const maxValue = Math.max(p1.cumulativeShare, p2.cumulativeShare);
-
-  let label = `Top${focusRank}: ${p2.cumulativeShare.toFixed(1)}%，变化 ${formatChange(change)}`;
-
-  if (state.focusMode === "tail") {
-    const p1Tail = 100 - p1.cumulativeShare;
-    const p2Tail = 100 - p2.cumulativeShare;
-    const tailChange = p2Tail - p1Tail;
-
-    label = `长尾: ${p2Tail.toFixed(1)}%，变化 ${formatChange(tailChange)}`;
+    const svg = d3.select('#ksj-macro-chart svg');
+    const focus = svg.select('.ksj-macro-focus');
+    const point = state.data.yearly.find(d => +d.year === +year);
+    if (!focus.empty() && point) {
+      const xScale = svg.property('ksjXScale');
+      const yScale = svg.property('ksjYScale');
+      if (xScale && yScale) {
+        focus.style('opacity', 1)
+          .attr('transform', `translate(${xScale(point.year)},0)`);
+        focus.select('.ksj-focus-ring')
+          .attr('cy', yScale(point.proportion));
+      }
+    }
   }
 
-  g.append("line")
-    .attr("x1", x(focusRank))
-    .attr("x2", x(focusRank))
-    .attr("y1", y(0))
-    .attr("y2", y(maxValue))
-    .attr("stroke", COLORS.highlight)
-    .attr("stroke-dasharray", "4 4")
-    .attr("opacity", 0.55);
+  function renderProportionStrip() {
+    const data = state.data.yearly;
+    const extent = d3.extent(data, d => d.proportion);
+    const color = d3.scaleSequential(t => d3.interpolateRgbBasis(['#eef7ff', '#c7e4ff', '#7dbdff', '#236ed0'])(t)).domain(extent);
+    const min = d3.min(data, d => d.proportion);
+    const max = d3.max(data, d => d.proportion);
+    d3.select('#ksj-proportion-strip').html(`
+      <div class="ksj-mini-title">年度占比分布</div>
+      <div class="ksj-muted" style="margin-bottom:8px;">悬停年份后，主图圆点同步高亮；色阶越深，合作占比越高。</div>
+      <div class="ksj-heat-grid">
+        ${data.map(d => `
+          <div class="ksj-heat-cell" data-year="${d.year}" style="background:${color(d.proportion)};border-color:${color(d.proportion)};">
+            <div class="ksj-heat-year" style="color:${d.proportion > (min + max) / 2 ? 'rgba(255,255,255,.9)' : 'rgba(23,32,51,.68)'};">${d.year}</div>
+            <div class="ksj-heat-value" style="color:${d.proportion > (min + max) / 2 ? '#fff' : '#172033'};">${fmt.pct(d.proportion)}%</div>
+            <div class="ksj-muted" style="font-size:11px;line-height:1.2;color:${d.proportion > (min + max) / 2 ? 'rgba(255,255,255,.82)' : '#667085'};">${d.proportion === max ? '最高' : d.proportion === min ? '最低' : '占比'}</div>
+          </div>
+        `).join('')}
+      </div>
+    `);
 
-  g.append("circle")
-    .attr("cx", x(focusRank))
-    .attr("cy", y(p2.cumulativeShare))
-    .attr("r", 8)
-    .attr("fill", COLORS.highlight)
-    .attr("stroke", "#ffffff")
-    .attr("stroke-width", 2);
+    d3.selectAll('.ksj-heat-cell')
+      .on('mouseenter', (event) => {
+        const year = +event.currentTarget.dataset.year;
+        const d = data.find(x => x.year === year);
+        if (d) { highlightMacroYear(year); renderMacroCard(d); showYearTooltip(event, d); }
+      })
+      .on('mousemove', (event) => {
+        const year = +event.currentTarget.dataset.year;
+        const d = data.find(x => x.year === year);
+        if (d) { highlightMacroYear(year); renderMacroCard(d); showYearTooltip(event, d); }
+      })
+      .on('mouseleave', hideTooltip)
+      .on('click', (event) => {
+        const year = +event.currentTarget.dataset.year;
+        const d = data.find(x => x.year === year);
+        if (d) { highlightMacroYear(year); renderMacroCard(d); }
+      });
 
-  g.append("text")
-    .attr("x", x(focusRank) + 8)
-    .attr("y", y(maxValue) - 10)
-    .attr("font-size", 11)
-    .attr("fill", COLORS.highlight)
-    .attr("font-weight", 750)
-    .text(label);
-}
+    const last = data[data.length - 1];
+    if (last) highlightMacroYear(last.year);
+  }
+
+  function renderRankToolbar() {
+    d3.select('#ksj-rank-toolbar').selectAll('[data-focus]')
+      .on('click', function () {
+        state.view.highlightMode = this.dataset.focus;
+        state.view.hoveredCountry = null;
+        state.view.selectedCountry = null;
+        hideTooltip();
+        hideLorenzFocus();
+        d3.select('#ksj-rank-toolbar').selectAll('[data-focus]')
+          .classed('active', false).classed('is-link', false).classed('is-light', true);
+        d3.select(this).classed('active', true).classed('is-link', true).classed('is-light', false);
+        renderSelectedCard(null);
+        applyHighlighting();
+      });
+  }
+
+  function sortedCountries() {
+    return state.data.countries.slice().sort((a, b) => d3.descending(a.p2, b.p2));
+  }
+
+  function safeRate(rate) {
+    return Number.isFinite(rate) ? rate : 999;
+  }
+
+  function renderRankFlow() {
+    const el = document.getElementById('ksj-rank-flow');
+    if (!el) return;
+    const rows = sortedCountries();
+    const width = Math.max(1120, el.clientWidth || 1160);
+    const rowH = 48;
+    const height = Math.max(840, rows.length * rowH + 170);
+    const margin = { top: 92, right: 210, bottom: 82, left: 146 };
+    const innerH = height - margin.top - margin.bottom;
+    const leftX = margin.left;
+    const rightX = width - margin.right;
+    const growthX = rightX + 70;
+
+    const finiteRates = rows.map(d => d.growthRate).filter(Number.isFinite);
+    const rateExtent = d3.extent(finiteRates);
+    const rateP90 = finiteRates.length ? d3.quantile(finiteRates.slice().sort(d3.ascending), .90) : (rateExtent[1] ?? 1);
+    const rateColor = d3.scaleSequential(t => d3.interpolateRgbBasis(['#d7ecff', '#83c5ff', '#2f80ed', '#1557bd', '#0b2f73'])(t))
+      .domain([rateExtent[0] ?? 0, rateP90 || (rateExtent[1] ?? 1)])
+      .clamp(true);
+
+    const diffExtent = d3.extent(rows, d => Math.max(0, d.diff));
+    const widthScale = d3.scaleSqrt().domain(diffExtent).range([6.5, 28]);
+    const nodeRadius = d3.scaleSqrt().domain(d3.extent(rows, d => d.p2)).range([5.5, 11.5]);
+
+    const svg = d3.select(el).html('').append('svg')
+      .attr('viewBox', `0 0 ${width} ${height}`)
+      .attr('role', 'img')
+      .attr('aria-label', 'Rank flow chart for CEE countries with numeric growth badges');
+
+    svg.append('text')
+      .attr('x', leftX)
+      .attr('y', 30)
+      .attr('fill', '#172033')
+      .attr('class', 'ksj-rank-main-title')
+      .text('2011—2015排名');
+
+    svg.append('text')
+      .attr('x', rightX)
+      .attr('y', 30)
+      .attr('text-anchor', 'end')
+      .attr('fill', '#172033')
+      .attr('class', 'ksj-rank-main-title')
+      .text('2016—2020排名');
+
+    svg.append('text')
+      .attr('x', width / 2)
+      .attr('y', 30)
+      .attr('text-anchor', 'middle')
+      .attr('fill', '#667085')
+      .attr('class', 'ksj-rank-subtitle')
+      .text('颜色表示增长率，线宽表示新增合作量；排名依据阶段合作量。');
+
+    svg.append('text')
+      .attr('x', growthX)
+      .attr('y', 30)
+      .attr('fill', '#172033')
+      .attr('class', 'ksj-rank-main-title')
+      .text('增长率');
+
+    const y1 = d3.scaleLinear().domain([1, rows.length]).range([margin.top, margin.top + innerH]);
+    const y2 = d3.scaleLinear().domain([1, rows.length]).range([margin.top, margin.top + innerH]);
+
+    [leftX, rightX].forEach(xPos => {
+      svg.append('line')
+        .attr('x1', xPos).attr('x2', xPos)
+        .attr('y1', margin.top - 16).attr('y2', height - margin.bottom + 6)
+        .attr('stroke', '#d9e4ef')
+        .attr('stroke-width', 2);
+    });
+
+    const orderedByRank1 = rows.slice().sort((a, b) => d3.ascending(a.rank1, b.rank1));
+    const orderedByRank2 = rows.slice().sort((a, b) => d3.ascending(a.rank2, b.rank2));
+    drawRankLabels(svg, orderedByRank1, leftX, y1, 'left');
+    drawRankLabels(svg, orderedByRank2, rightX, y2, 'right');
+
+    const ribbonLayer = svg.append('g').attr('class', 'ksj-ribbon-layer');
+    ribbonLayer.selectAll('.ksj-ribbon')
+      .data(rows, d => d.country)
+      .join('path')
+      .attr('class', d => `ksj-ribbon country-${slug(d.country)} type-${d.type}`)
+      .attr('data-country', d => d.country)
+      .attr('fill', 'none')
+      .attr('stroke', d => Number.isFinite(d.growthRate) ? rateColor(d.growthRate) : '#f2a65a')
+      .attr('stroke-width', d => widthScale(Math.max(0, d.diff)))
+      .attr('stroke-linecap', 'round')
+      .attr('stroke-opacity', .94)
+      .attr('d', d => ribbonPath(leftX + 13, y1(d.rank1), rightX - 13, y2(d.rank2)))
+      .on('mouseenter', (event, d) => setCountryHover(event, d))
+      .on('mousemove', (event, d) => showCountryTooltip(event, d))
+      .on('mouseleave', clearCountryHover)
+      .on('click', (event, d) => selectCountry(d));
+
+    const nodes = svg.append('g').selectAll('.ksj-country-node')
+      .data(rows, d => d.country)
+      .join('g')
+      .attr('class', d => `ksj-country-node country-${slug(d.country)}`)
+      .attr('data-country', d => d.country)
+      .on('mouseenter', (event, d) => setCountryHover(event, d))
+      .on('mousemove', (event, d) => showCountryTooltip(event, d))
+      .on('mouseleave', clearCountryHover)
+      .on('click', (event, d) => selectCountry(d));
+
+    nodes.append('circle')
+      .attr('cx', leftX)
+      .attr('cy', d => y1(d.rank1))
+      .attr('r', 5.8)
+      .attr('fill', d => typeColor(d.type))
+      .attr('stroke', '#fff')
+      .attr('stroke-width', 2);
+
+    nodes.append('circle')
+      .attr('cx', rightX)
+      .attr('cy', d => y2(d.rank2))
+      .attr('r', d => nodeRadius(d.p2))
+      .attr('fill', d => typeColor(d.type))
+      .attr('stroke', '#fff')
+      .attr('stroke-width', 2);
+
+    const badgeW = 88;
+    const badgeH = 30;
+    const badge = svg.append('g').attr('class', 'ksj-growth-badge-layer')
+      .selectAll('.ksj-growth-badge')
+      .data(rows, d => d.country)
+      .join('g')
+      .attr('class', d => `ksj-growth-badge country-${slug(d.country)}`)
+      .attr('data-country', d => d.country)
+      .attr('transform', d => `translate(${growthX},${y2(d.rank2) - badgeH / 2})`)
+      .on('mouseenter', (event, d) => setCountryHover(event, d))
+      .on('mousemove', (event, d) => showCountryTooltip(event, d))
+      .on('mouseleave', clearCountryHover)
+      .on('click', (event, d) => selectCountry(d));
+
+    badge.append('rect')
+      .attr('width', badgeW)
+      .attr('height', badgeH)
+      .attr('rx', 13);
+
+    badge.append('text')
+      .attr('class', 'ksj-rank-growth-text')
+      .attr('x', badgeW / 2)
+      .attr('y', 20)
+      .attr('text-anchor', 'middle')
+      .text(d => formatGrowthRate(d.growthRate));
+
+    const legend = svg.append('g').attr('transform', `translate(${margin.left},${height - 30})`);
+    const types = ['core', 'middle', 'chaser', 'tail'];
+    types.forEach((type, i) => {
+      const item = legend.append('g').attr('transform', `translate(${i * 130},0)`);
+      item.append('circle').attr('r', 6).attr('fill', typeColor(type));
+      item.append('text').attr('x', 12).attr('y', 4).attr('fill', '#667085').attr('font-size', 13).attr('font-weight', 850).text(typeLabel(type));
+    });
+    const colorLegend = legend.append('g').attr('transform', `translate(${types.length * 130 + 18},0)`);
+    colorLegend.append('line').attr('x1',0).attr('x2',30).attr('y1',0).attr('y2',0).attr('stroke','#d7ecff').attr('stroke-width',5).attr('stroke-linecap','round');
+    colorLegend.append('line').attr('x1',34).attr('x2',64).attr('y1',0).attr('y2',0).attr('stroke','#2f80ed').attr('stroke-width',5).attr('stroke-linecap','round');
+    colorLegend.append('line').attr('x1',68).attr('x2',98).attr('y1',0).attr('y2',0).attr('stroke','#0b2f73').attr('stroke-width',5).attr('stroke-linecap','round');
+    colorLegend.append('text').attr('x',108).attr('y',4).attr('fill','#667085').attr('font-size',13).attr('font-weight',850).text('增长率：低→高');
+
+    applyHighlighting();
+  }
+
+  function drawRankLabels(svg, rows, x, y, side) {
+    const anchor = side === 'left' ? 'end' : 'start';
+    const dx = side === 'left' ? -13 : 13;
+    const group = svg.append('g');
+    group.selectAll(`text.${side}-rank-label`)
+      .data(rows)
+      .join('text')
+      .attr('class', d => `ksj-small-label ${side}-rank-label country-${slug(d.country)}`)
+      .attr('data-country', d => d.country)
+      .attr('x', x + dx)
+      .attr('y', d => y(side === 'left' ? d.rank1 : d.rank2) + 4)
+      .attr('text-anchor', anchor)
+      .attr('font-size', 13)
+      .attr('font-weight', 900)
+      .text(d => `${side === 'left' ? d.rank1 : d.rank2}. ${d.countryCn}`);
+  }
+
+  function ribbonPath(x1, y1, x2, y2) {
+    const mid = (x1 + x2) / 2;
+    return `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`;
+  }
+
+  function makeGlow(defs, id, color) {
+    const filter = defs.append('filter').attr('id', id).attr('height', '180%').attr('width', '180%').attr('x', '-40%').attr('y', '-40%');
+    filter.append('feGaussianBlur').attr('stdDeviation', 4).attr('result', 'coloredBlur');
+    const merge = filter.append('feMerge');
+    merge.append('feMergeNode').attr('in', 'coloredBlur');
+    merge.append('feMergeNode').attr('in', 'SourceGraphic');
+  }
+
+  function renderBalanceToolbar() {
+    d3.select('#ksj-balance-toolbar').selectAll('[data-stage]')
+      .on('click', function () {
+        state.view.stage = this.dataset.stage;
+        state.view.hoveredCountry = null;
+        state.view.selectedCountry = null;
+        d3.select('#ksj-balance-toolbar').selectAll('[data-stage]')
+          .classed('active', false).classed('is-link', false).classed('is-light', true);
+        d3.select(this).classed('active', true).classed('is-link', true).classed('is-light', false);
+        renderBubbleMap();
+        renderLorenzChart();
+        renderConclusion();
+        renderBalanceLinkCard(null);
+        hideLorenzFocus();
+        applyHighlighting();
+      });
+
+    d3.select('#ksj-balance-toolbar').selectAll('[data-focus]')
+      .on('click', function () {
+        state.view.highlightMode = this.dataset.focus;
+        state.view.hoveredCountry = null;
+        state.view.selectedCountry = null;
+        hideTooltip();
+        hideLorenzFocus();
+        d3.select('#ksj-balance-toolbar').selectAll('[data-focus]')
+          .classed('active', false).classed('is-link', false).classed('is-light', true);
+        d3.select(this).classed('active', true).classed('is-link', true).classed('is-light', false);
+        renderBalanceLinkCard(null);
+        applyHighlighting();
+      });
+  }
+
+  function renderBalanceLinkCard(d) {
+    const el = d3.select('#ksj-balance-link-card');
+    if (el.empty()) return;
+    const stageKey = state.view.stage;
+    const stage = state.data.stages.find(s => s.key === stageKey) || state.data.stages[1];
+    const stageLabel = stageKey === 'p1' ? '2011–2015' : '2016–2020';
+    const totalCountries = state.data.countries.length;
+    const focus = state.view.highlightMode || 'all';
+    const focusMeta = {
+      all: { title: '全部国家', note: '显示全部国家，用于观察整体结构。' },
+      top3: { title: 'Top3国家', note: '突出阶段排名前3的国家。' },
+      top5: { title: 'Top5国家', note: '突出阶段排名前5的国家。' },
+      core: { title: '核心国家', note: '突出核心国家。' },
+      chaser: { title: '追赶国家', note: '突出追赶国家。' },
+      tail: { title: '长尾国家', note: '突出长尾国家。' }
+    }[focus] || { title: '全部国家', note: '显示全部国家。' };
+    const focusCountries = state.data.countries
+      .filter(row => countryShouldShow(row, focus, null))
+      .sort((a, b) => d3.descending(a[stageKey], b[stageKey]));
+    const focusTotal = d3.sum(focusCountries, row => row[stageKey]);
+    const focusShare = stage.total ? focusTotal / stage.total : 0;
+    const focusNames = focusCountries.slice(0, 5).map(row => row.countryCn).join('、') || '全部国家';
+
+    if (!d) {
+      el.html(`
+        <p class="heading mb-2">联动解读</p>
+        <p class="has-text-grey is-size-7 mb-2">
+          本模块同时展示单国份额和整体集中度。气泡用于识别贡献规模，Lorenz曲线用于判断分布均衡程度。
+        </p>
+        <div class="ksj-link-grid">
+          <div class="ksj-link-mini-stat"><span>当前阶段</span><b>${stageLabel}</b></div>
+          <div class="ksj-link-mini-stat"><span>高亮范围</span><b>${focusMeta.title}</b></div>
+          <div class="ksj-link-mini-stat"><span>国家数量</span><b>${focusCountries.length}</b></div>
+          <div class="ksj-link-mini-stat"><span>合计占比</span><b>${fmt.pct1(focusShare * 100)}%</b></div>
+          <div class="ksj-link-mini-stat"><span>Gini</span><b>${fmt.pct(stage.gini)}</b></div>
+          <div class="ksj-link-mini-stat"><span>HHI</span><b>${fmt.pct(stage.hhi)}</b></div>
+        </div>
+        <div class="ksj-bullet-panel ksj-link-bullets">
+          <div class="ksj-bullet-title">筛选说明</div>
+          <ul class="ksj-bullet-list">
+            <li>${focusMeta.note}</li>
+            <li>当前范围：${focusNames}${focusCountries.length > 5 ? '等' : ''}。</li>
+            <li>点击Top3、Top5或全部，可同步更新气泡、曲线节点和贡献条。</li>
+          </ul>
+        </div>
+      `);
+      return;
+    }
+    const rows = state.data.countries.slice().sort((a, b) => d3.ascending(a[stageKey], b[stageKey]));
+    const total = d3.sum(rows, x => x[stageKey]);
+    let acc = 0;
+    let cumulative = 0;
+    let order = 0;
+    rows.forEach((row, i) => {
+      acc += row[stageKey];
+      if (row.country === d.country) {
+        cumulative = total ? acc / total : 0;
+        order = i + 1;
+      }
+    });
+    const share = total ? d[stageKey] / total : 0;
+    const countryRatio = totalCountries ? order / totalCountries : 0;
+    el.html(`
+      <p class="heading mb-2">联动解读：${d.countryCn}</p>
+      <p class="has-text-grey is-size-7 mb-2">
+        当前高亮国家为<b>${d.countryCn}</b>。气泡显示其阶段合作量；Lorenz曲线节点显示其在累计分布中的位置。
+      </p>
+      <div class="ksj-link-grid">
+        <div class="ksj-link-mini-stat"><span>阶段合作量</span><b>${fmt.int(d[stageKey])}</b></div>
+        <div class="ksj-link-mini-stat"><span>阶段份额</span><b>${fmt.pct1(share * 100)}%</b></div>
+        <div class="ksj-link-mini-stat"><span>累加顺序</span><b>第 ${order} 个</b></div>
+        <div class="ksj-link-mini-stat"><span>累计国家比例</span><b>${fmt.pct1(countryRatio * 100)}%</b></div>
+        <div class="ksj-link-mini-stat"><span>累计合作比例</span><b>${fmt.pct1(cumulative * 100)}%</b></div>
+        <div class="ksj-link-mini-stat"><span>国家类型</span><b>${d.typeLabel}</b></div>
+      </div>
+      <div class="ksj-bullet-panel ksj-link-bullets">
+        <div class="ksj-bullet-title">国家说明</div>
+        <ul class="ksj-bullet-list">
+          <li>${d.countryCn}阶段贡献 ${fmt.int(d[stageKey])} 篇，占阶段总量约 ${fmt.pct1(share * 100)}%，属于${d.typeLabel}。</li>
+          <li>累计至第 ${order} 个国家时，国家比例为 ${fmt.pct1(countryRatio * 100)}%，合作量比例为 ${fmt.pct1(cumulative * 100)}%。</li>
+          <li>若国家比例较高但合作比例较低，说明合作贡献集中于少数高贡献国家。</li>
+        </ul>
+      </div>
+    `);
+  }
+
+  function renderBubbleMap() {
+    const el = document.getElementById('ksj-bubble-map');
+    if (!el) return;
+    const stageKey = state.view.stage;
+    const rows = state.data.countries.map(d => ({ ...d, value: d[stageKey], share: stageKey === 'p1' ? d.share1 : d.share2 }));
+    const width = Math.max(760, el.clientWidth || 940);
+    const height = 680;
+
+    const svg = d3.select(el).html('').append('svg')
+      .attr('viewBox', `0 0 ${width} ${height}`)
+      .attr('role', 'img')
+      .attr('aria-label', 'Packed bubble chart of CEE country shares');
+
+    svg.append('text')
+      .attr('x', 24).attr('y', 29)
+      .attr('fill', '#172033')
+      .attr('font-weight', 900)
+      .attr('font-size', 15)
+      .text(`国家合作份额气泡图：${stageKey === 'p1' ? '2011–2015' : '2016–2020'}`);
+
+    svg.append('text')
+      .attr('x', 24).attr('y', 50)
+      .attr('fill', '#667085')
+      .attr('font-size', 12)
+      .attr('font-weight', 700)
+.text('气泡面积表示国家合作量；悬停国家后，Lorenz曲线同步定位。');
+
+    const root = d3.hierarchy({ children: rows }).sum(d => d.value);
+    d3.pack().size([width - 44, height - 116]).padding(8)(root);
+    const nodes = root.leaves();
+
+    const g = svg.append('g').attr('transform', 'translate(22,76)');
+    g.append('circle')
+      .attr('cx', (width - 52) / 2)
+      .attr('cy', (height - 112) / 2)
+      .attr('r', Math.min(width - 44, height - 116) / 2 - 2)
+      .attr('fill', 'none')
+      .attr('stroke', '#d9e4ef')
+      .attr('stroke-dasharray', '5 7');
+
+    const node = g.selectAll('.ksj-bubble-node')
+      .data(nodes, d => d.data.country)
+      .join('g')
+      .attr('class', d => `ksj-bubble-node country-${slug(d.data.country)} type-${d.data.type}`)
+      .attr('data-country', d => d.data.country)
+      .attr('transform', d => `translate(${d.x},${d.y})`)
+      .on('mouseenter', (event, d) => setCountryHover(event, d.data))
+      .on('mousemove', (event, d) => showCountryTooltip(event, d.data))
+      .on('mouseleave', clearCountryHover)
+      .on('click', (event, d) => selectCountry(d.data));
+
+    node.append('circle')
+      .attr('class', 'ksj-bubble')
+      .attr('r', d => d.r)
+      .attr('fill', d => typeColor(d.data.type))
+      .attr('fill-opacity', .96)
+      .attr('stroke', 'rgba(255,255,255,.96)')
+      .attr('stroke-width', 2.6);
+
+    node.filter(d => d.r > 21).append('text')
+      .attr('class', 'ksj-label')
+      .attr('text-anchor', 'middle')
+      .attr('dy', '-.05em')
+      .attr('font-size', d => Math.min(15, Math.max(11, d.r / 3)))
+      .text(d => d.data.countryCn);
+
+    node.filter(d => d.r > 28).append('text')
+      .attr('class', 'ksj-small-label')
+      .attr('text-anchor', 'middle')
+      .attr('dy', '1.25em')
+      .attr('font-size', 13)
+      .attr('font-weight', 900)
+      .text(d => `${fmt.pct1(d.data.share * 100)}%`);
+  }
+
+
+  function getLorenzPointForCountry(country) {
+    if (!country) return null;
+    const stageKey = state.view.stage;
+    const rows = state.data.countries.slice().sort((a, b) => d3.ascending(a[stageKey], b[stageKey]));
+    const total = d3.sum(rows, d => d[stageKey]);
+    let acc = 0;
+    for (let i = 0; i < rows.length; i += 1) {
+      const d = rows[i];
+      acc += d[stageKey];
+      if (d.country === country) {
+        return {
+          x: (i + 1) / rows.length,
+          y: total ? acc / total : 0,
+          countryCn: d.countryCn,
+          value: d[stageKey],
+          cumulative: acc,
+          data: d,
+          order: i + 1
+        };
+      }
+    }
+    return null;
+  }
+
+  function showLorenzFocus(point) {
+    const host = d3.select('#ksj-lorenz-chart');
+    const x = host.property('ksjLorenzXScale');
+    const y = host.property('ksjLorenzYScale');
+    const innerH = host.property('ksjLorenzInnerH');
+    const innerW = host.property('ksjLorenzInnerW');
+    const focus = host.select('.ksj-lorenz-focus-guide');
+    if (!point || !x || !y || focus.empty()) return;
+    const px = x(point.x);
+    const py = y(point.y);
+    focus.style('opacity', 1);
+    focus.select('.ksj-focus-x').attr('x1', px).attr('x2', px).attr('y1', py).attr('y2', innerH);
+    focus.select('.ksj-focus-y').attr('x1', 0).attr('x2', px).attr('y1', py).attr('y2', py);
+    focus.select('.ksj-focus-ring').attr('cx', px).attr('cy', py);
+    focus.select('.ksj-focus-label')
+      .attr('x', Math.min(innerW - 120, Math.max(8, px + 10)))
+      .attr('y', Math.max(18, py - 12))
+      .text(`${point.countryCn}：累计 ${fmt.pct1(point.y * 100)}%`);
+  }
+
+  function hideLorenzFocus() {
+    d3.select('#ksj-lorenz-chart').select('.ksj-lorenz-focus-guide').style('opacity', 0);
+  }
+
+  function syncLorenzFromCountry(country) {
+    const point = getLorenzPointForCountry(country);
+    if (point) {
+      renderLorenzCard(point);
+      showLorenzFocus(point);
+    }
+  }
+
+  function renderLorenzChart() {
+    const el = document.getElementById('ksj-lorenz-chart');
+    if (!el) return;
+    const stageKey = state.view.stage;
+    const stage = state.data.stages.find(s => s.key === stageKey);
+    const rows = state.data.countries.slice().sort((a, b) => d3.ascending(a[stageKey], b[stageKey]));
+    const total = d3.sum(rows, d => d[stageKey]);
+    const points = [{ x: 0, y: 0, countryCn: '起点', value: 0, cumulative: 0, data: null }];
+    let acc = 0;
+    rows.forEach((d, i) => {
+      acc += d[stageKey];
+      points.push({
+        x: (i + 1) / rows.length,
+        y: total ? acc / total : 0,
+        countryCn: d.countryCn,
+        value: d[stageKey],
+        cumulative: acc,
+        data: d,
+        order: i + 1
+      });
+    });
+
+    const width = Math.max(860, el.clientWidth || 1000);
+    const height = 720;
+    const margin = { top: 96, right: 78, bottom: 190, left: 84 };
+    const innerW = width - margin.left - margin.right;
+    const innerH = height - margin.top - margin.bottom;
+
+    const svg = d3.select(el).html('').append('svg')
+      .attr('viewBox', `0 0 ${width} ${height}`)
+      .attr('role', 'img')
+      .attr('aria-label', 'Interactive Lorenz curve with country accumulation bars');
+
+    const defs = svg.append('defs');
+    const gapGrad = defs.append('linearGradient')
+      .attr('id', `ksj-lorenz-gap-grad-${width}`)
+      .attr('x1', '0%').attr('x2', '0%').attr('y1', '0%').attr('y2', '100%');
+    gapGrad.append('stop').attr('offset', '0%').attr('stop-color', '#6aa9ff').attr('stop-opacity', .20);
+    gapGrad.append('stop').attr('offset', '100%').attr('stop-color', '#d8ebff').attr('stop-opacity', .06);
+
+    svg.append('text')
+      .attr('x', 26).attr('y', 32)
+      .attr('fill', '#172033')
+      .attr('font-weight', 950)
+      .attr('font-size', 16.5)
+      .text(`合作集中度Lorenz曲线：${stage.label}`);
+
+    svg.append('text')
+      .attr('x', 26).attr('y', 56)
+      .attr('fill', '#667085')
+      .attr('font-size', 12)
+      .attr('font-weight', 760)
+.text('蓝线为合作量累计分布；越偏离均衡线，集中度越高。');
+
+    const g = svg.append('g').attr('transform', `translate(${margin.left},${margin.top})`);
+    const x = d3.scaleLinear().domain([0, 1]).range([0, innerW]);
+    const y = d3.scaleLinear().domain([0, 1]).range([innerH, 0]);
+    d3.select(el)
+      .property('ksjLorenzXScale', x)
+      .property('ksjLorenzYScale', y)
+      .property('ksjLorenzInnerH', innerH)
+      .property('ksjLorenzInnerW', innerW);
+
+    g.append('g')
+      .attr('class', 'ksj-grid')
+      .attr('transform', `translate(0,${innerH})`)
+      .call(d3.axisBottom(x).ticks(5).tickSize(-innerH).tickFormat(''));
+    g.append('g')
+      .attr('class', 'ksj-grid')
+      .call(d3.axisLeft(y).ticks(5).tickSize(-innerW).tickFormat(''));
+
+    const equality = [{ x: 0, y: 0 }, { x: 1, y: 1 }];
+    const polygon = equality.concat(points.slice().reverse());
+    const lineGen = d3.line().x(d => x(d.x)).y(d => y(d.y)).curve(d3.curveMonotoneX);
+
+    g.append('path')
+      .datum(polygon)
+      .attr('fill', `url(#ksj-lorenz-gap-grad-${width})`)
+      .attr('d', d3.line().x(d => x(d.x)).y(d => y(d.y)).curve(d3.curveLinear) + 'Z');
+
+    g.append('path')
+      .datum(equality)
+      .attr('fill', 'none')
+      .attr('stroke', '#94acc8')
+      .attr('stroke-width', 2.6)
+      .attr('stroke-dasharray', '7 7')
+      .attr('d', d3.line().x(d => x(d.x)).y(d => y(d.y)));
+
+    g.append('path')
+      .datum(points)
+      .attr('fill', 'none')
+      .attr('stroke', '#236ed0')
+      .attr('stroke-width', 5)
+      .attr('stroke-linecap', 'round')
+      .attr('d', lineGen);
+
+    const focusGuide = g.append('g')
+      .attr('class', 'ksj-lorenz-focus-guide')
+      .style('opacity', 0);
+    focusGuide.append('line').attr('class', 'ksj-focus-x');
+    focusGuide.append('line').attr('class', 'ksj-focus-y');
+    focusGuide.append('circle').attr('class', 'ksj-focus-ring').attr('r', 9);
+    focusGuide.append('text').attr('class', 'ksj-focus-label');
+
+    g.append('text')
+      .attr('x', x(.66))
+      .attr('y', y(.73))
+      .attr('fill', '#6d82a0')
+      .attr('font-size', 12)
+      .attr('font-weight', 900)
+      .text('完全均衡线：各国贡献相同时，蓝线接近该线');
+
+    g.append('text')
+      .attr('x', x(.34))
+      .attr('y', y(.09))
+      .attr('fill', '#315cba')
+      .attr('font-size', 12)
+      .attr('font-weight', 900)
+      .text('蓝色阴影越大，集中度越高');
+
+    const dot = g.selectAll('.ksj-lorenz-country-dot')
+      .data(points.slice(1))
+      .join('circle')
+      .attr('class', d => `ksj-lorenz-country-dot country-${slug(d.data.country)} type-${d.data.type}`)
+      .attr('data-country', d => d.data.country)
+      .attr('cx', d => x(d.x))
+      .attr('cy', d => y(d.y))
+      .attr('r', d => d.data.rank2 <= 5 ? 6.6 : 4.9)
+      .attr('fill', d => typeColor(d.data.type))
+      .attr('stroke', '#fff')
+      .attr('stroke-width', 2.2)
+      .on('mouseenter', (event, d) => { setCountryHover(event, d.data); renderLorenzCard(d); showLorenzFocus(d); })
+      .on('mousemove', (event, d) => { showLorenzTooltip(event, d); renderLorenzCard(d); showLorenzFocus(d); })
+      .on('mouseleave', () => { clearCountryHover(); })
+      .on('click', (event, d) => { selectCountry(d.data); renderLorenzCard(d); showLorenzFocus(d); });
+
+    g.append('g')
+      .attr('class', 'ksj-axis')
+      .attr('transform', `translate(0,${innerH})`)
+      .call(d3.axisBottom(x).ticks(5).tickFormat(d => `${Math.round(d * 100)}%`));
+    g.append('g')
+      .attr('class', 'ksj-axis')
+      .call(d3.axisLeft(y).ticks(5).tickFormat(d => `${Math.round(d * 100)}%`));
+
+    g.append('text')
+      .attr('x', innerW / 2)
+      .attr('y', innerH + 43)
+      .attr('text-anchor', 'middle')
+      .attr('fill', '#667085')
+      .attr('font-size', 12)
+      .attr('font-weight', 850)
+      .text('累计国家比例');
+    g.append('text')
+      .attr('x', -innerH / 2)
+      .attr('y', -52)
+      .attr('transform', 'rotate(-90)')
+      .attr('text-anchor', 'middle')
+      .attr('fill', '#667085')
+      .attr('font-size', 12)
+      .attr('font-weight', 850)
+      .text('累计合作量比例');
+
+    const stripY = innerH + 84;
+    const strip = g.append('g').attr('transform', `translate(0,${stripY})`);
+    strip.append('text')
+      .attr('x', 0).attr('y', -18)
+      .attr('fill', '#172033')
+      .attr('font-size', 12.5)
+      .attr('font-weight', 930)
+      .text('国家贡献条：每段代表一个国家，宽度表示贡献大小');
+
+    let segX = 0;
+    strip.selectAll('.ksj-lorenz-segment')
+      .data(rows)
+      .join('rect')
+      .attr('class', d => `ksj-lorenz-segment country-${slug(d.country)} type-${d.type}`)
+      .attr('data-country', d => d.country)
+      .attr('x', d => {
+        const x0 = segX;
+        segX += total ? (d[stageKey] / total) * innerW : 0;
+        return x0;
+      })
+      .attr('y', 0)
+      .attr('width', d => Math.max(4, total ? (d[stageKey] / total) * innerW : 0))
+      .attr('height', 24)
+      .attr('rx', 7)
+      .attr('fill', d => typeColor(d.type))
+      .attr('fill-opacity', .94)
+      .attr('stroke', '#fff')
+      .attr('stroke-width', 1.2)
+      .on('mouseenter', (event, d) => {
+        const point = points.find(p => p.data && p.data.country === d.country);
+        setCountryHover(event, d);
+        renderLorenzCard(point);
+        showLorenzFocus(point);
+      })
+      .on('mousemove', (event, d) => {
+        const point = points.find(p => p.data && p.data.country === d.country);
+        showLorenzTooltip(event, point);
+        renderLorenzCard(point);
+        showLorenzFocus(point);
+      })
+      .on('mouseleave', () => { clearCountryHover(); })
+      .on('click', (event, d) => {
+        const point = points.find(p => p.data && p.data.country === d.country);
+        selectCountry(d);
+        renderLorenzCard(point);
+        showLorenzFocus(point);
+      });
+
+    // 在贡献条下面放几个关键国家名，避免它看起来只是装饰条。
+    strip.selectAll('.ksj-strip-label')
+      .data(rows.filter(d => d.rank2 <= 5 || d[stageKey] / total > .06))
+      .join('text')
+      .attr('class', 'ksj-strip-label')
+      .attr('x', d => {
+        let before = 0;
+        rows.forEach(r => { if (rows.indexOf(r) < rows.indexOf(d)) before += total ? (r[stageKey] / total) * innerW : 0; });
+        return before + Math.max(4, total ? (d[stageKey] / total) * innerW : 0) / 2;
+      })
+      .attr('y', 44)
+      .attr('text-anchor', 'middle')
+      .attr('fill', '#4f5f73')
+      .attr('font-size', 10.5)
+      .attr('font-weight', 850)
+      .text(d => d.countryCn);
+
+    const note = svg.append('g').attr('transform', `translate(26,${height - 74})`);
+    const noteW = width - 52;
+    note.append('rect')
+      .attr('class', 'ksj-formula-box')
+      .attr('width', noteW)
+      .attr('height', 52)
+      .attr('rx', 16);
+    note.append('text')
+      .attr('x', 14).attr('y', 22)
+      .attr('fill', '#172033')
+      .attr('font-size', 13)
+      .attr('font-weight', 930)
+      .text(`指标说明：Gini、HHI、Top3占比和Top5占比均基于样本国家阶段合作量计算。Gini为 ${fmt.pct(stage.gini)}，HHI为 ${fmt.pct(stage.hhi)}。`);
+    note.append('text')
+      .attr('x', 14).attr('y', 41)
+      .attr('fill', '#667085')
+      .attr('font-size', 12)
+      .attr('font-weight', 760)
+      .text('读法：蓝线越接近对角线，分布越均衡；阴影越大，集中度越高。');
+  }
+
+  function showLorenzTooltip(event, d) {
+    if (!d) return;
+    const html = `
+      <div class="ksj-tooltip-title">累加至：${d.countryCn}</div>
+      <div class="ksj-tooltip-row"><span>该国合作量</span><b>${fmt.int(d.value)}</b></div>
+      <div class="ksj-tooltip-row"><span>累计国家比例</span><b>${fmt.pct1(d.x * 100)}%</b></div>
+      <div class="ksj-tooltip-row"><span>累计合作量比例</span><b>${fmt.pct1(d.y * 100)}%</b></div>
+      <div class="ksj-tooltip-row"><span>国家类型</span><b>${d.data.typeLabel}</b></div>
+    `;
+    moveTooltip(event, html);
+  }
+
+  function renderLorenzCard(point) {
+    const el = d3.select('#ksj-lorenz-card');
+    if (el.empty()) return;
+    const stageKey = state.view.stage;
+    const stage = state.data.stages.find(s => s.key === stageKey) || state.data.stages[1];
+    const stageLabel = stageKey === 'p1' ? '2011–2015' : '2016–2020';
+    if (!point || !point.data) {
+      el.html(`
+        <div class="ksj-mini-title">Lorenz曲线解读</div>
+        <div class="ksj-card-big-value">Gini ${fmt.pct(stage.gini)}</div>
+        <div class="ksj-muted">Lorenz曲线展示各国合作量从小到大累积后的分布，用于判断整体集中度。</div>
+        <div class="ksj-country-grid">
+          ${countryStatHTML('Gini', fmt.pct(stage.gini))}
+          ${countryStatHTML('HHI', fmt.pct(stage.hhi))}
+          ${countryStatHTML('Top3占比', `${fmt.pct1(stage.top3Share * 100)}%`)}
+          ${countryStatHTML('Top5占比', `${fmt.pct1(stage.top5Share * 100)}%`)}
+        </div>
+        <div class="ksj-bullet-panel">
+          <div class="ksj-bullet-title">指标说明</div>
+          <ul class="ksj-bullet-list">
+            <li>灰色对角线表示完全均衡；蓝线越接近对角线，分布越均衡。</li>
+            <li>蓝线越向右下方弯曲，集中度越高。</li>
+            <li>Gini越高，分布差异越大；HHI越高，集中度越高。</li>
+          </ul>
+        </div>
+      `);
+      return;
+    }
+    const d = point.data;
+    const share = stage.total ? d[stageKey] / stage.total : 0;
+    el.html(`
+      <div class="ksj-mini-title">Lorenz累积点</div>
+      <div class="ksj-country-name">${d.countryCn}</div>
+      <div class="ksj-country-type">${d.typeLabel}</div>
+      <div class="ksj-muted">按合作量从小到大累积至 ${d.countryCn} 时，国家比例为 ${fmt.pct1(point.x * 100)}%，合作量比例为 ${fmt.pct1(point.y * 100)}%。差距越大，集中度越高。</div>
+      <div class="ksj-country-grid">
+        ${countryStatHTML('该国合作量', fmt.int(point.value))}
+        ${countryStatHTML('该国份额', `${fmt.pct1(share * 100)}%`)}
+        ${countryStatHTML('累计国家比例', `${fmt.pct1(point.x * 100)}%`)}
+        ${countryStatHTML('累计合作比例', `${fmt.pct1(point.y * 100)}%`)}
+      </div>
+      <div class="ksj-bullet-panel">
+        <div class="ksj-bullet-title">累积点说明</div>
+        <ul class="ksj-bullet-list">
+          <li>累计国家比例表示已纳入国家数占样本国家总数的比例，此处为 ${fmt.pct1(point.x * 100)}%。</li>
+          <li>累计合作比例表示已纳入国家合作量占阶段总量的比例，此处为 ${fmt.pct1(point.y * 100)}%。</li>
+          <li>若国家比例较高但合作比例较低，说明贡献集中于少数高贡献国家。</li>
+        </ul>
+      </div>
+    `);
+  }
+
+
+  function renderConclusion() {
+    const s1 = state.data.stages[0];
+    const s2 = state.data.stages[1];
+    const totalGrowth = s1.total ? s2.total / s1.total - 1 : 0;
+    const giniChange = s2.gini - s1.gini;
+    const top3Change = s2.top3Share - s1.top3Share;
+    const top5Change = s2.top5Share - s1.top5Share;
+    const hhiChange = s2.hhi - s1.hhi;
+    const moreEven = giniChange < 0 && top5Change < 0 && hhiChange < 0;
+
+    const sentence = moreEven
+      ? '合作规模增长的同时，分布呈现一定均衡化趋势。'
+      : '合作规模增长的同时，分布仍偏向少数核心国家。';
+
+    d3.select('#ksj-conclusion').html(`
+      <b>综合结论：</b>
+      2016—2020阶段合作总量较2011—2015阶段增长 <b>${fmt.growth(totalGrowth)}</b>。
+      Top3占比变化为 <b>${fmt.signedInt(top3Change * 100)} 个百分点</b>，Top5占比变化为
+      <b>${fmt.signedInt(top5Change * 100)} 个百分点</b>，Gini变化为 <b>${fmt.pct(giniChange)}</b>，HHI变化为 <b>${fmt.pct(hhiChange)}</b>。
+      ${sentence} 后期第一名国家为 <b>${s2.top1.countryCn}</b>，Top3合计仍占 <b>${fmt.pct1(s2.top3Share * 100)}%</b>，说明核心国家仍具有较强影响。
+    `);
+  }
+
+  function setCountryHover(event, d) {
+    state.view.hoveredCountry = d.country;
+    applyHighlighting();
+    showCountryTooltip(event, d);
+    renderSelectedCard(d, true);
+    renderBalanceCard(d, true);
+    renderBalanceLinkCard(d);
+    syncLorenzFromCountry(d.country);
+  }
+
+  function clearCountryHover() {
+    state.view.hoveredCountry = null;
+    hideTooltip();
+    applyHighlighting();
+    if (state.view.selectedCountry) {
+      const selected = state.data.countries.find(d => d.country === state.view.selectedCountry);
+      renderSelectedCard(selected);
+      renderBalanceCard(selected);
+      renderBalanceLinkCard(selected);
+      syncLorenzFromCountry(selected.country);
+    } else {
+      renderSelectedCard(null);
+      renderBalanceCard(null);
+      renderBalanceLinkCard(null);
+      renderLorenzCard(null);
+      hideLorenzFocus();
+    }
+  }
+
+  function selectCountry(d) {
+    state.view.selectedCountry = state.view.selectedCountry === d.country ? null : d.country;
+    const active = state.view.selectedCountry ? d : null;
+    renderSelectedCard(active);
+    renderBalanceCard(active);
+    renderBalanceLinkCard(active);
+    if (active) syncLorenzFromCountry(active.country);
+    else { renderLorenzCard(null); hideLorenzFocus(); }
+    applyHighlighting();
+  }
+
+  function renderSelectedCard(d, temporary = false) {
+    const el = d3.select('#ksj-selected-card');
+    if (el.empty()) return;
+    if (!d) {
+      el.html(`
+        <div class="ksj-mini-title">国家结构</div>
+        <div class="ksj-muted">该图比较各国在两个阶段的排名变化。左侧为2011—2015，右侧为2016—2020。</div>
+        <div class="ksj-bullet-panel">
+          <div class="ksj-bullet-title">指标说明</div>
+          <ul class="ksj-bullet-list">
+            <li>连线向上表示后期排名提升。</li>
+            <li>连线向下表示后期排名下降。</li>
+            <li>连线越粗，表示新增合作量越大。</li>
+            <li>结构类型用于区分核心、稳定、追赶和长尾国家。</li>
+          </ul>
+        </div>
+      `);
+      return;
+    }
+    const rankText = d.rankChange > 0 ? `上升 ${d.rankChange} 位` : d.rankChange < 0 ? `下降 ${Math.abs(d.rankChange)} 位` : '排名不变';
+    el.html(`
+      <div class="ksj-mini-title">${temporary ? '悬停国家' : '选中国家'}</div>
+      <div class="ksj-country-name">${d.countryCn}</div>
+      <div class="ksj-country-type">${d.typeLabel}</div>
+      <div class="ksj-muted">${d.countryCn} 在后期排第 ${d.rank2}，较前期${rankText}。${countryNarrative(d)}</div>
+      <div class="ksj-country-grid">
+        ${countryStatHTML('2011–2015', fmt.int(d.p1))}
+        ${countryStatHTML('2016–2020', fmt.int(d.p2))}
+        ${countryStatHTML('增长率', formatGrowthRate(d.growthRate))}
+        ${countryStatHTML('后期份额', `${fmt.pct1(d.share2 * 100)}%`)}
+        ${countryStatHTML('新增合作量', `+${fmt.int(Math.max(0, d.diff))}`)}
+        ${countryStatHTML('排名变化', rankText)}
+      </div>
+      <div class="ksj-bullet-panel">
+        <div class="ksj-bullet-title">国家指标说明</div>
+        <ul class="ksj-bullet-list">
+          <li>${d.countryCn} 后期合作量为 ${fmt.int(d.p2)} 篇，结构类型为${d.typeLabel}。</li>
+          <li>排名变化反映相对位置，增长率反映扩张速度。</li>
+          <li>连线越粗，说明后期新增合作量越大。</li>
+        </ul>
+      </div>
+    `);
+  }
+
+  function renderBalanceCard(d, temporary = false) {
+    const el = d3.select('#ksj-balance-card');
+    if (el.empty()) return;
+    const stageKey = state.view.stage;
+    const stage = state.data.stages.find(s => s.key === stageKey) || state.data.stages[1];
+    const stageLabel = stageKey === 'p1' ? '2011–2015' : '2016–2020';
+    if (!d) {
+      el.html(`
+        <div class="ksj-mini-title">结构总览</div>
+        <div class="ksj-card-big-value">Top5 ${fmt.pct1(stage.top5Share * 100)}%</div>
+        <div class="ksj-muted">Top5占比表示前五国家合作量合计占阶段总量的比例，数值越高，头部集中度越高。</div>
+        <div class="ksj-country-grid">
+          ${countryStatHTML('Top3占比', `${fmt.pct1(stage.top3Share * 100)}%`)}
+          ${countryStatHTML('Top5占比', `${fmt.pct1(stage.top5Share * 100)}%`)}
+          ${countryStatHTML('第一名国家', stage.top1.countryCn)}
+          ${countryStatHTML('阶段总量', fmt.int(stage.total))}
+        </div>
+        <div class="ksj-bullet-panel">
+          <div class="ksj-bullet-title">指标说明</div>
+          <ul class="ksj-bullet-list">
+            <li>气泡面积表示国家阶段合作量，面积越大，贡献越高。</li>
+            <li>若大气泡集中于少数国家，说明头部集中度较高。</li>
+            <li>结合Top3/Top5占比判断头部集中程度。</li>
+          </ul>
+        </div>
+      `);
+      return;
+    }
+    const rows = state.data.countries.slice().sort((a, b) => d3.ascending(a[stageKey], b[stageKey]));
+    const total = d3.sum(rows, x => x[stageKey]);
+    let acc = 0;
+    let cumulative = 0;
+    let order = 0;
+    rows.forEach((row, i) => {
+      acc += row[stageKey];
+      if (row.country === d.country) {
+        cumulative = total ? acc / total : 0;
+        order = i + 1;
+      }
+    });
+    const value = d[stageKey];
+    const share = total ? value / total : 0;
+    el.html(`
+      <div class="ksj-mini-title">${temporary ? '悬停国家' : '选中国家'}：气泡解读</div>
+      <div class="ksj-country-name">${d.countryCn}</div>
+      <div class="ksj-country-type">${d.typeLabel}</div>
+      <div class="ksj-muted">在 ${stageLabel}，${d.countryCn}贡献 ${fmt.int(value)} 篇，占样本国家总量的 ${fmt.pct1(share * 100)}%。气泡越大，阶段贡献越高。</div>
+      <div class="ksj-country-grid">
+        ${countryStatHTML('阶段合作量', fmt.int(value))}
+        ${countryStatHTML('阶段份额', `${fmt.pct1(share * 100)}%`)}
+        ${countryStatHTML('累加顺序', `第 ${order} 个`)}
+        ${countryStatHTML('累计合作比例', `${fmt.pct1(cumulative * 100)}%`)}
+      </div>
+      <div class="ksj-bullet-panel">
+        <div class="ksj-bullet-title">结构说明</div>
+        <ul class="ksj-bullet-list">
+          <li>阶段份额=该国阶段合作量÷样本国家阶段总量，用于衡量贡献权重。</li>
+          <li>份额较高的国家会明显影响Lorenz曲线后段走势。</li>
+          <li>因此，该国对集中度判断具有较高解释价值。</li>
+        </ul>
+      </div>
+    `);
+  }
+
+  function countryStatHTML(label, value) {
+    return `<div class="ksj-country-stat"><span>${label}</span><b>${value}</b></div>`;
+  }
+
+  function countryNarrative(d) {
+    if (d.type === 'core') return '该国属于核心支撑国家。';
+    if (d.type === 'middle') return '该国保持稳定贡献。';
+    if (d.type === 'chaser') return '该国基期较低、后期增速较快。';
+    return '该国合作规模较小，属于长尾结构。';
+  }
+
+  function showCountryTooltip(event, d) {
+    const html = `
+      <div class="ksj-tooltip-title">${d.countryCn} · ${d.typeLabel}</div>
+      <div class="ksj-tooltip-row"><span>2011–2015</span><b>${fmt.int(d.p1)}</b></div>
+      <div class="ksj-tooltip-row"><span>2016–2020</span><b>${fmt.int(d.p2)}</b></div>
+      <div class="ksj-tooltip-row"><span>增长率</span><b>${formatGrowthRate(d.growthRate)}</b></div>
+      <div class="ksj-tooltip-row"><span>后期份额</span><b>${fmt.pct1(d.share2 * 100)}%</b></div>
+      <div class="ksj-tooltip-row"><span>排名变化</span><b>${d.rankChange > 0 ? '+' : ''}${d.rankChange}</b></div>
+    `;
+    moveTooltip(event, html);
+  }
+
+  function formatGrowthRate(rate) {
+    if (!Number.isFinite(rate)) return '新增';
+    return fmt.growth(rate);
+  }
+
+  function moveTooltip(event, html) {
+    state.tooltip
+      .html(html)
+      .style('left', `${event.clientX}px`)
+      .style('top', `${event.clientY}px`)
+      .style('opacity', 1);
+  }
+
+  function hideTooltip() {
+    if (state.tooltip) state.tooltip.style('opacity', 0);
+  }
+
+  function applyHighlighting() {
+    const selected = state.view.selectedCountry;
+    const hovered = state.view.hoveredCountry;
+    const focus = state.view.highlightMode;
+    const activeCountry = hovered || selected;
+    const hasFilter = focus && focus !== 'all';
+
+    d3.selectAll('[data-country]').each(function () {
+      const country = this.getAttribute('data-country');
+      const d = state.data.countries.find(x => x.country === country);
+      const shouldShow = countryShouldShow(d, focus, activeCountry);
+      d3.select(this)
+        .classed('ksj-dim', !shouldShow)
+        .classed('ksj-emphasis', !!activeCountry && country === activeCountry)
+        .classed('ksj-focus-hit', !activeCountry && hasFilter && shouldShow);
+    });
+  }
+
+  function countryShouldShow(d, focus, activeCountry) {
+    if (!d) return true;
+    if (activeCountry) return d.country === activeCountry;
+    if (focus === 'all') return true;
+    if (focus === 'core') return d.type === 'core';
+    if (focus === 'chaser') return d.type === 'chaser';
+    if (focus === 'tail') return d.type === 'tail';
+    if (focus === 'top3') return d.rank2 <= 3;
+    if (focus === 'top5') return d.rank2 <= 5;
+    return true;
+  }
+
+  function typeColor(type) {
+    return {
+      core: '#1f6ed4',
+      middle: '#5aa7f3',
+      chaser: '#22b8a9',
+      tail: '#9bbce0'
+    }[type] || '#8aa6a3';
+  }
+
+  function slug(value) {
+    return String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  }
+
+  function setupResize() {
+    if (state.ro) state.ro.disconnect();
+    const target = document.getElementById(TARGET_ID);
+    state.ro = new ResizeObserver(() => {
+      clearTimeout(state.resizeTimer);
+      state.resizeTimer = setTimeout(() => {
+        renderMacroChart();
+        renderRankFlow();
+        const active = state.view.selectedCountry ? state.data.countries.find(d => d.country === state.view.selectedCountry) : null;
+        renderBubbleMap();
+        renderLorenzChart();
+        renderLorenzCard(active ? getLorenzPointForCountry(active.country) : null);
+        renderBalanceLinkCard(active);
+        applyHighlighting();
+      }, 150);
+    });
+    if (target) state.ro.observe(target);
+  }
+
+  function showLoadError(error) {
+    console.error(error);
+    state.root.html(`
+      <div class="ksj-empty">
+        <h3>数据加载失败</h3>
+        <p>${escapeHtml(error.message || String(error))}</p>
+        <p>请确认已正确放置 <b>area.csv</b> 和 <b>country.csv</b>，并通过 Live Server 或 GitHub Pages 访问页面。</p>
+      </div>
+    `);
+  }
+
+  function escapeHtml(text) {
+    return String(text).replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\'': '&#39;', '"': '&quot;' }[c]));
+  }
+})();

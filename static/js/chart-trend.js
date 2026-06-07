@@ -99,9 +99,9 @@
           <div class="level mb-4">
             <div class="level-left">
               <div class="content mb-0">
-                <h3 class="title is-4 mb-1">整体趋势：合作规模与占比</h3>
+                <h3 class="title is-4 mb-1">整体趋势：年度合作规模与占比</h3>
                 <p class="subtitle is-6 has-text-grey mt-2">
-                  展示2011—2020年中国—中东欧合作论文量及其在中国国际合作中的占比变化。
+                  展示2011—2020年中国—中东欧合作论文量，以及其在中国国际合作总量中的占比变化。
                 </p>
               </div>
             </div>
@@ -114,7 +114,7 @@
             <div class="column">
               <div class="box ksj-zyl-side-card" id="ksj-macro-card">
                 <p class="heading mb-2">年度指标</p>
-                <p class="has-text-grey is-size-7">悬停年份可查看合作量、合作占比及基期变化。</p>
+                <p class="has-text-grey is-size-7">悬停年份可查看年度合作量、合作占比和较基期变化。</p>
               </div>
             </div>
           </div>
@@ -126,17 +126,17 @@
           <div class="level mb-4">
             <div class="level-left">
               <div class="content mb-0">
-                <h3 class="title is-4 mb-1">国家结构：阶段排名与增量</h3>
+                <h3 class="title is-4 mb-1">国家结构：阶段排名与新增合作量</h3>
                 <p class="subtitle is-6 has-text-grey mt-2">
-                  比较两个阶段的国家排名、位次变化和新增合作量。
+                  对比2011—2015与2016—2020两个阶段的国家排名、排名变化和新增合作量。
                 </p>
               </div>
             </div>
             <div class="level-right">
               <div class="buttons has-addons mb-0 ksj-toolbar" id="ksj-rank-toolbar">
-                <button class="button is-small ksj-pill is-light" data-focus="core">核心</button>
-                <button class="button is-small ksj-pill is-light" data-focus="chaser">追赶</button>
-                <button class="button is-small ksj-pill is-light" data-focus="tail">长尾</button>
+                <button class="button is-small ksj-pill is-light" data-focus="core" title="后期排名前3，或后期合作份额≥13%">核心</button>
+                <button class="button is-small ksj-pill is-light" data-focus="chaser" title="未进入核心或稳定范围，且增长率高于中位数、新增量为正">追赶</button>
+                <button class="button is-small ksj-pill is-light" data-focus="tail" title="未满足核心、稳定、追赶条件，合作规模或增量较小">长尾</button>
                 <button class="button is-small ksj-pill is-link active" data-focus="all">全部</button>
               </div>
             </div>
@@ -145,14 +145,11 @@
           <div class="columns is-desktop">
             <div class="column is-three-quarters">
               <div class="ksj-chart-surface tall" id="ksj-rank-flow"></div>
-              <div class="notification is-light mt-3 ksj-zyl-note">
-                <b>阅读说明：</b>左侧为2011—2015排名，右侧为2016—2020排名；连线越粗，新增合作量越大。
-              </div>
             </div>
             <div class="column">
               <div class="box ksj-zyl-side-card" id="ksj-selected-card">
                 <p class="heading mb-2">国家结构</p>
-                <p class="has-text-grey is-size-7">悬停或点击国家可查看阶段合作量、排名变化、增长率和结构类型。</p>
+                <p class="has-text-grey is-size-7">悬停或点击国家可查看两阶段合作量、排名变化、增长率和结构类型。</p>
               </div>
             </div>
           </div>
@@ -162,9 +159,9 @@
           <div class="level mb-4">
             <div class="level-left">
               <div class="content mb-0">
-                <h3 class="title is-4 mb-1">国家均衡：份额与集中度</h3>
+                <h3 class="title is-4 mb-1">国家均衡：国家份额与集中度</h3>
                 <p class="subtitle is-6 has-text-grey mt-2">
-                  气泡表示阶段合作量，Lorenz曲线表示累积分布，用于判断合作集中度。
+                  气泡表示各国阶段合作量，Lorenz曲线用于判断合作是否集中于少数国家。
                 </p>
               </div>
             </div>
@@ -180,9 +177,9 @@
           </div>
 
           <div class="notification is-light ksj-link-bridge-card" id="ksj-balance-link-card">
-            <p class="heading mb-2">联动说明</p>
+            <p class="heading mb-2">阶段与筛选</p>
             <p class="has-text-grey is-size-7 mb-0">
-              选择Top3、Top5或悬停国家后，气泡图、Lorenz曲线和贡献条同步高亮。
+              选择阶段或高亮范围后，气泡图、Lorenz曲线和贡献条会同步更新。
             </p>
           </div>
 
@@ -608,6 +605,11 @@
 
       .ksj-conclusion b {
         color: var(--blue-dark);
+      }
+
+
+      .ksj-conclusion-line {
+        line-height: 1.75;
       }
 
       .ksj-axis text {
@@ -1751,16 +1753,16 @@
     const topMover = c.slice().sort((a, b) => d3.descending(a.diff, b.diff))[0];
 
     d3.select('#ksj-hero-metrics').html(`
-      ${metricHTML('中东欧合作增长', `${fmt.growth(ceeGrowth)}`, `${first.year}→${last.year}: ${fmt.int(first.cee)} 至 ${fmt.int(last.cee)}`)}
-      ${metricHTML('中国国际合作增长', `${fmt.growth(chinaGrowth)}`, `${first.year}→${last.year}: ${fmt.int(first.china)} 至 ${fmt.int(last.china)}`)}
-      ${metricHTML('后期Top3占比', `${fmt.pct1(stage2.top3Share * 100)}%`, `前期为 ${fmt.pct1(stage1.top3Share * 100)}%`)}
-      ${metricHTML('增量最高', topMover.countryCn, `+${fmt.int(topMover.diff)} 篇，${topMover.typeLabel}`)}
+      ${metricHTML('中东欧合作量增长', `${fmt.growth(ceeGrowth)}`, `${first.year}→${last.year}: ${fmt.int(first.cee)} 至 ${fmt.int(last.cee)}`)}
+      ${metricHTML('中国国际合作总量增长', `${fmt.growth(chinaGrowth)}`, `${first.year}→${last.year}: ${fmt.int(first.china)} 至 ${fmt.int(last.china)}`)}
+      ${metricHTML('后期 Top3 占比', `${fmt.pct1(stage2.top3Share * 100)}%`, `前期为 ${fmt.pct1(stage1.top3Share * 100)}%`)}
+      ${metricHTML('新增合作量最高', topMover.countryCn, `+${fmt.int(topMover.diff)} 篇，${topMover.typeLabel}`)}
     `);
 
     d3.select('#ksj-macro-note').html(
       `中东欧合作量由 <b>${fmt.int(first.cee)}</b> 增至 <b>${fmt.int(last.cee)}</b>；` +
       `占比从 <b>${fmt.pct(first.proportion)}%</b> 至 <b>${fmt.pct(last.proportion)}%</b>。` +
-      `合作占比=中东欧合作量÷中国国际合作总量。`
+      `合作占比 = 中东欧合作量 ÷ 中国国际合作总量 × 100%。`
     );
   }
 
@@ -1819,7 +1821,7 @@
       .attr('fill', '#667085')
       .attr('font-size', 12)
       .attr('font-weight', 760)
-      .text('纵轴为合作占比；圆点面积为年度合作量。');
+      .text('纵轴表示合作占比，圆点面积表示年度合作量。');
 
     const g = svg.append('g').attr('transform', `translate(${margin.left},${margin.top})`);
     const x = d3.scalePoint().domain(data.map(d => d.year)).range([0, innerW]).padding(.38);
@@ -1953,9 +1955,9 @@
       .attr('transform', `translate(${margin.left},${height - 20})`)
       .call(gLegend => {
         gLegend.append('circle').attr('cx', 0).attr('cy', -5).attr('r', 7).attr('fill', '#fff').attr('stroke', '#73a9ee').attr('stroke-width', 3);
-        gLegend.append('text').attr('x', 14).attr('y', -1).attr('fill', '#667085').attr('font-size', 12).attr('font-weight', 780).text('圆点面积：中东欧合作量');
+        gLegend.append('text').attr('x', 14).attr('y', -1).attr('fill', '#667085').attr('font-size', 12).attr('font-weight', 780).text('圆点面积：年度合作量');
         gLegend.append('line').attr('x1', 230).attr('x2', 263).attr('y1', -5).attr('y2', -5).attr('stroke', '#73a9ee').attr('stroke-width', 4).attr('stroke-linecap', 'round');
-        gLegend.append('text').attr('x', 274).attr('y', -1).attr('fill', '#667085').attr('font-size', 12).attr('font-weight', 780).text('蓝线：合作占比');
+        gLegend.append('text').attr('x', 274).attr('y', -1).attr('fill', '#667085').attr('font-size', 12).attr('font-weight', 780).text('蓝线：合作占比变化');
       });
 
     svg.property('ksjXScale', x).property('ksjYScale', y);
@@ -1984,7 +1986,7 @@
         <div class="ksj-explain-box">
           <div class="ksj-explain-title">指标说明</div>
           <p>占比越高，说明中东欧合作在中国国际合作中的相对权重越高。</p>
-          <p>该指标为相对比例，应与合作量一起解读。</p>
+          <p>该指标是相对比例，需要与年度合作量一起解读。</p>
         </div>
 
         <div class="ksj-country-grid">
@@ -2009,7 +2011,7 @@
       <div class="ksj-explain-box">
         <div class="ksj-explain-title">合作占比</div>
         <p>
-          合作占比表示中东欧合作量在中国国际合作总量中的比例。
+          合作占比表示中东欧合作量占中国国际合作总量的比例。
         </p>
       </div>
 
@@ -2203,7 +2205,7 @@
       .attr('text-anchor', 'middle')
       .attr('fill', '#667085')
       .attr('class', 'ksj-rank-subtitle')
-      .text('颜色表示增长率，线宽表示新增合作量；排名依据阶段合作量。');
+      .text('颜色表示增长率，线宽表示新增合作量，排名依据阶段合作量。');
 
     svg.append('text')
       .attr('x', growthX)
@@ -2308,7 +2310,7 @@
     colorLegend.append('line').attr('x1',0).attr('x2',30).attr('y1',0).attr('y2',0).attr('stroke','#d7ecff').attr('stroke-width',5).attr('stroke-linecap','round');
     colorLegend.append('line').attr('x1',34).attr('x2',64).attr('y1',0).attr('y2',0).attr('stroke','#2f80ed').attr('stroke-width',5).attr('stroke-linecap','round');
     colorLegend.append('line').attr('x1',68).attr('x2',98).attr('y1',0).attr('y2',0).attr('stroke','#0b2f73').attr('stroke-width',5).attr('stroke-linecap','round');
-    colorLegend.append('text').attr('x',108).attr('y',4).attr('fill','#667085').attr('font-size',13).attr('font-weight',850).text('增长率：低→高');
+    colorLegend.append('text').attr('x',108).attr('y',4).attr('fill','#667085').attr('font-size',13).attr('font-weight',850).text('增长率：低 → 高');
 
     applyHighlighting();
   }
@@ -2385,11 +2387,11 @@
     const focus = state.view.highlightMode || 'all';
     const focusMeta = {
       all: { title: '全部国家', note: '显示全部国家，用于观察整体结构。' },
-      top3: { title: 'Top3国家', note: '突出阶段排名前3的国家。' },
-      top5: { title: 'Top5国家', note: '突出阶段排名前5的国家。' },
-      core: { title: '核心国家', note: '突出核心国家。' },
-      chaser: { title: '追赶国家', note: '突出追赶国家。' },
-      tail: { title: '长尾国家', note: '突出长尾国家。' }
+      top3: { title: 'Top3 国家', note: '突出阶段排名前3的国家。' },
+      top5: { title: 'Top5 国家', note: '突出阶段排名前5的国家。' },
+      core: { title: '核心国家', note: '突出后期排名前3，或后期合作份额≥13%的国家。' },
+      chaser: { title: '追赶国家', note: '突出未进入核心或稳定范围，且增长率高于中位数、新增量为正的国家。' },
+      tail: { title: '长尾国家', note: '突出未满足核心、稳定、追赶条件，合作规模或增量较小的国家。' }
     }[focus] || { title: '全部国家', note: '显示全部国家。' };
     const focusCountries = state.data.countries
       .filter(row => countryShouldShow(row, focus, null))
@@ -2402,7 +2404,7 @@
       el.html(`
         <p class="heading mb-2">联动解读</p>
         <p class="has-text-grey is-size-7 mb-2">
-          本模块同时展示单国份额和整体集中度。气泡用于识别贡献规模，Lorenz曲线用于判断分布均衡程度。
+          本模块同时展示单个国家贡献和整体集中度。气泡越大，阶段合作量越高；Lorenz曲线越弯，集中度越高。
         </p>
         <div class="ksj-link-grid">
           <div class="ksj-link-mini-stat"><span>当前阶段</span><b>${stageLabel}</b></div>
@@ -2413,11 +2415,11 @@
           <div class="ksj-link-mini-stat"><span>HHI</span><b>${fmt.pct(stage.hhi)}</b></div>
         </div>
         <div class="ksj-bullet-panel ksj-link-bullets">
-          <div class="ksj-bullet-title">筛选说明</div>
+          <div class="ksj-bullet-title">操作说明</div>
           <ul class="ksj-bullet-list">
             <li>${focusMeta.note}</li>
             <li>当前范围：${focusNames}${focusCountries.length > 5 ? '等' : ''}。</li>
-            <li>点击Top3、Top5或全部，可同步更新气泡、曲线节点和贡献条。</li>
+            <li>点击 Top3、Top5 或全部，可同步更新气泡图、曲线节点和贡献条。</li>
           </ul>
         </div>
       `);
@@ -2440,22 +2442,22 @@
     el.html(`
       <p class="heading mb-2">联动解读：${d.countryCn}</p>
       <p class="has-text-grey is-size-7 mb-2">
-        当前高亮国家为<b>${d.countryCn}</b>。气泡显示其阶段合作量；Lorenz曲线节点显示其在累计分布中的位置。
+        当前高亮国家为 <b>${d.countryCn}</b>。气泡显示阶段合作量，Lorenz曲线节点显示其在累计分布中的位置。
       </p>
       <div class="ksj-link-grid">
         <div class="ksj-link-mini-stat"><span>阶段合作量</span><b>${fmt.int(d[stageKey])}</b></div>
         <div class="ksj-link-mini-stat"><span>阶段份额</span><b>${fmt.pct1(share * 100)}%</b></div>
-        <div class="ksj-link-mini-stat"><span>累加顺序</span><b>第 ${order} 个</b></div>
+        <div class="ksj-link-mini-stat"><span>累计顺序</span><b>第 ${order} 个</b></div>
         <div class="ksj-link-mini-stat"><span>累计国家比例</span><b>${fmt.pct1(countryRatio * 100)}%</b></div>
         <div class="ksj-link-mini-stat"><span>累计合作比例</span><b>${fmt.pct1(cumulative * 100)}%</b></div>
         <div class="ksj-link-mini-stat"><span>国家类型</span><b>${d.typeLabel}</b></div>
       </div>
       <div class="ksj-bullet-panel ksj-link-bullets">
-        <div class="ksj-bullet-title">国家说明</div>
+        <div class="ksj-bullet-title">国家解读</div>
         <ul class="ksj-bullet-list">
           <li>${d.countryCn}阶段贡献 ${fmt.int(d[stageKey])} 篇，占阶段总量约 ${fmt.pct1(share * 100)}%，属于${d.typeLabel}。</li>
           <li>累计至第 ${order} 个国家时，国家比例为 ${fmt.pct1(countryRatio * 100)}%，合作量比例为 ${fmt.pct1(cumulative * 100)}%。</li>
-          <li>若国家比例较高但合作比例较低，说明合作贡献集中于少数高贡献国家。</li>
+          <li>如果累计国家比例较高、累计合作比例较低，说明合作贡献集中在少数国家。</li>
         </ul>
       </div>
     `);
@@ -2479,14 +2481,14 @@
       .attr('fill', '#172033')
       .attr('font-weight', 900)
       .attr('font-size', 15)
-      .text(`国家合作份额气泡图：${stageKey === 'p1' ? '2011–2015' : '2016–2020'}`);
+      .text(`国家合作量气泡图：${stageKey === 'p1' ? '2011–2015' : '2016–2020'}`);
 
     svg.append('text')
       .attr('x', 24).attr('y', 50)
       .attr('fill', '#667085')
       .attr('font-size', 12)
       .attr('font-weight', 700)
-.text('气泡面积表示国家合作量；悬停国家后，Lorenz曲线同步定位。');
+.text('气泡面积表示国家合作量；悬停国家后，Lorenz曲线会同步定位。');
 
     const root = d3.hierarchy({ children: rows }).sum(d => d.value);
     d3.pack().size([width - 44, height - 116]).padding(8)(root);
@@ -2638,14 +2640,14 @@
       .attr('fill', '#172033')
       .attr('font-weight', 950)
       .attr('font-size', 16.5)
-      .text(`合作集中度Lorenz曲线：${stage.label}`);
+      .text(`Lorenz曲线：${stage.label}`);
 
     svg.append('text')
       .attr('x', 26).attr('y', 56)
       .attr('fill', '#667085')
       .attr('font-size', 12)
       .attr('font-weight', 760)
-.text('蓝线为合作量累计分布；越偏离均衡线，集中度越高。');
+.text('蓝线表示合作量累计分布；越偏离均衡线，集中度越高。');
 
     const g = svg.append('g').attr('transform', `translate(${margin.left},${margin.top})`);
     const x = d3.scaleLinear().domain([0, 1]).range([0, innerW]);
@@ -2703,7 +2705,7 @@
       .attr('fill', '#6d82a0')
       .attr('font-size', 12)
       .attr('font-weight', 900)
-      .text('完全均衡线：各国贡献相同时，蓝线接近该线');
+      .text('完全均衡线：各国贡献相同时，蓝线会接近该线');
 
     g.append('text')
       .attr('x', x(.34))
@@ -2711,7 +2713,7 @@
       .attr('fill', '#315cba')
       .attr('font-size', 12)
       .attr('font-weight', 900)
-      .text('蓝色阴影越大，集中度越高');
+      .text('蓝色阴影越大，合作越集中');
 
     const dot = g.selectAll('.ksj-lorenz-country-dot')
       .data(points.slice(1))
@@ -2762,7 +2764,7 @@
       .attr('fill', '#172033')
       .attr('font-size', 12.5)
       .attr('font-weight', 930)
-      .text('国家贡献条：每段代表一个国家，宽度表示贡献大小');
+      .text('国家贡献条：每段代表一个国家，宽度表示该国贡献份额');
 
     let segX = 0;
     strip.selectAll('.ksj-lorenz-segment')
@@ -2820,25 +2822,7 @@
       .attr('font-weight', 850)
       .text(d => d.countryCn);
 
-    const note = svg.append('g').attr('transform', `translate(26,${height - 74})`);
-    const noteW = width - 52;
-    note.append('rect')
-      .attr('class', 'ksj-formula-box')
-      .attr('width', noteW)
-      .attr('height', 52)
-      .attr('rx', 16);
-    note.append('text')
-      .attr('x', 14).attr('y', 22)
-      .attr('fill', '#172033')
-      .attr('font-size', 13)
-      .attr('font-weight', 930)
-      .text(`指标说明：Gini、HHI、Top3占比和Top5占比均基于样本国家阶段合作量计算。Gini为 ${fmt.pct(stage.gini)}，HHI为 ${fmt.pct(stage.hhi)}。`);
-    note.append('text')
-      .attr('x', 14).attr('y', 41)
-      .attr('fill', '#667085')
-      .attr('font-size', 12)
-      .attr('font-weight', 760)
-      .text('读法：蓝线越接近对角线，分布越均衡；阴影越大，集中度越高。');
+    // 指标说明已移至下方“指标说明与综合结论”卡片，避免图内文字重复。
   }
 
   function showLorenzTooltip(event, d) {
@@ -2861,9 +2845,9 @@
     const stageLabel = stageKey === 'p1' ? '2011–2015' : '2016–2020';
     if (!point || !point.data) {
       el.html(`
-        <div class="ksj-mini-title">Lorenz曲线解读</div>
+        <div class="ksj-mini-title">集中度指标</div>
         <div class="ksj-card-big-value">Gini ${fmt.pct(stage.gini)}</div>
-        <div class="ksj-muted">Lorenz曲线展示各国合作量从小到大累积后的分布，用于判断整体集中度。</div>
+        <div class="ksj-muted">Lorenz曲线按各国合作量从小到大累加。蓝线越接近对角线，分布越均衡；越向右下弯，集中度越高。</div>
         <div class="ksj-country-grid">
           ${countryStatHTML('Gini', fmt.pct(stage.gini))}
           ${countryStatHTML('HHI', fmt.pct(stage.hhi))}
@@ -2873,9 +2857,9 @@
         <div class="ksj-bullet-panel">
           <div class="ksj-bullet-title">指标说明</div>
           <ul class="ksj-bullet-list">
-            <li>灰色对角线表示完全均衡；蓝线越接近对角线，分布越均衡。</li>
-            <li>蓝线越向右下方弯曲，集中度越高。</li>
-            <li>Gini越高，分布差异越大；HHI越高，集中度越高。</li>
+            <li>灰色对角线表示完全均衡，蓝线越接近对角线，分布越均衡。</li>
+            <li>蓝线越向右下方弯曲，说明合作越集中于少数国家。</li>
+            <li>Gini衡量分布差异，HHI衡量头部集中度；数值越高，合作越集中。</li>
           </ul>
         </div>
       `);
@@ -2884,10 +2868,10 @@
     const d = point.data;
     const share = stage.total ? d[stageKey] / stage.total : 0;
     el.html(`
-      <div class="ksj-mini-title">Lorenz累积点</div>
+      <div class="ksj-mini-title">Lorenz累计点</div>
       <div class="ksj-country-name">${d.countryCn}</div>
       <div class="ksj-country-type">${d.typeLabel}</div>
-      <div class="ksj-muted">按合作量从小到大累积至 ${d.countryCn} 时，国家比例为 ${fmt.pct1(point.x * 100)}%，合作量比例为 ${fmt.pct1(point.y * 100)}%。差距越大，集中度越高。</div>
+      <div class="ksj-muted">按合作量从小到大累加至 ${d.countryCn} 时，国家比例为 ${fmt.pct1(point.x * 100)}%，合作量比例为 ${fmt.pct1(point.y * 100)}%。两者差距越大，集中度越高。</div>
       <div class="ksj-country-grid">
         ${countryStatHTML('该国合作量', fmt.int(point.value))}
         ${countryStatHTML('该国份额', `${fmt.pct1(share * 100)}%`)}
@@ -2895,7 +2879,7 @@
         ${countryStatHTML('累计合作比例', `${fmt.pct1(point.y * 100)}%`)}
       </div>
       <div class="ksj-bullet-panel">
-        <div class="ksj-bullet-title">累积点说明</div>
+        <div class="ksj-bullet-title">累计点说明</div>
         <ul class="ksj-bullet-list">
           <li>累计国家比例表示已纳入国家数占样本国家总数的比例，此处为 ${fmt.pct1(point.x * 100)}%。</li>
           <li>累计合作比例表示已纳入国家合作量占阶段总量的比例，此处为 ${fmt.pct1(point.y * 100)}%。</li>
@@ -2917,15 +2901,20 @@
     const moreEven = giniChange < 0 && top5Change < 0 && hhiChange < 0;
 
     const sentence = moreEven
-      ? '合作规模增长的同时，分布呈现一定均衡化趋势。'
-      : '合作规模增长的同时，分布仍偏向少数核心国家。';
+      ? '合作规模扩大，同时集中度有所下降，分布更均衡。'
+      : '合作规模扩大，但合作贡献仍主要集中在头部国家。';
 
     d3.select('#ksj-conclusion').html(`
-      <b>综合结论：</b>
-      2016—2020阶段合作总量较2011—2015阶段增长 <b>${fmt.growth(totalGrowth)}</b>。
-      Top3占比变化为 <b>${fmt.signedInt(top3Change * 100)} 个百分点</b>，Top5占比变化为
-      <b>${fmt.signedInt(top5Change * 100)} 个百分点</b>，Gini变化为 <b>${fmt.pct(giniChange)}</b>，HHI变化为 <b>${fmt.pct(hhiChange)}</b>。
-      ${sentence} 后期第一名国家为 <b>${s2.top1.countryCn}</b>，Top3合计仍占 <b>${fmt.pct1(s2.top3Share * 100)}%</b>，说明核心国家仍具有较强影响。
+      <div class="ksj-conclusion-line">
+        <b>指标说明：</b>Top3 / Top5占比表示前3 / 前5个国家的合计份额；Gini和HHI用于衡量集中度，数值越高，说明合作越集中。
+      </div>
+      <div class="ksj-conclusion-line mt-2">
+        <b>综合结论：</b>2016—2020阶段合作总量较2011—2015阶段增长 <b>${fmt.growth(totalGrowth)}</b>。
+        后期Top3占比为 <b>${fmt.pct1(s2.top3Share * 100)}%</b>，Top5占比为 <b>${fmt.pct1(s2.top5Share * 100)}%</b>。
+        与前期相比，Top3占比变化 <b>${fmt.signedInt(top3Change * 100)} 个百分点</b>，Top5占比变化 <b>${fmt.signedInt(top5Change * 100)} 个百分点</b>，
+        Gini由 <b>${fmt.pct(s1.gini)}</b> 变为 <b>${fmt.pct(s2.gini)}</b>，HHI由 <b>${fmt.pct(s1.hhi)}</b> 变为 <b>${fmt.pct(s2.hhi)}</b>。
+        ${sentence} 后期第一名为 <b>${s2.top1.countryCn}</b>，说明头部国家仍是主要贡献来源。
+      </div>
     `);
   }
 
@@ -2975,14 +2964,14 @@
     if (!d) {
       el.html(`
         <div class="ksj-mini-title">国家结构</div>
-        <div class="ksj-muted">该图比较各国在两个阶段的排名变化。左侧为2011—2015，右侧为2016—2020。</div>
+        <div class="ksj-muted">该图比较各国在两个阶段的排名变化。左侧为2011—2015，右侧为2016—2020；连线越粗，新增合作量越大。</div>
         <div class="ksj-bullet-panel">
-          <div class="ksj-bullet-title">指标说明</div>
+          <div class="ksj-bullet-title">国家类型定义</div>
           <ul class="ksj-bullet-list">
-            <li>连线向上表示后期排名提升。</li>
-            <li>连线向下表示后期排名下降。</li>
-            <li>连线越粗，表示新增合作量越大。</li>
-            <li>结构类型用于区分核心、稳定、追赶和长尾国家。</li>
+            <li><b>核心国家：</b>后期排名前3，或后期合作份额≥13%，代表主要合作支撑。</li>
+            <li><b>稳定国家：</b>未进入核心，但后期排名前8，或后期合作份额≥7%，是稳定贡献主体。</li>
+            <li><b>追赶国家：</b>未进入核心或稳定范围，但增长率高于各国中位数，且新增合作量为正。</li>
+            <li><b>长尾国家：</b>不满足以上条件，未满足核心、稳定、追赶条件，合作规模或增量较小。</li>
           </ul>
         </div>
       `);
@@ -3006,8 +2995,8 @@
         <div class="ksj-bullet-title">国家指标说明</div>
         <ul class="ksj-bullet-list">
           <li>${d.countryCn} 后期合作量为 ${fmt.int(d.p2)} 篇，结构类型为${d.typeLabel}。</li>
-          <li>排名变化反映相对位置，增长率反映扩张速度。</li>
-          <li>连线越粗，说明后期新增合作量越大。</li>
+          <li>${typeDefinition(d.type)}</li>
+          <li>排名变化反映相对位置，增长率反映扩张速度；连线越粗，新增合作量越大。</li>
         </ul>
       </div>
     `);
@@ -3023,7 +3012,7 @@
       el.html(`
         <div class="ksj-mini-title">结构总览</div>
         <div class="ksj-card-big-value">Top5 ${fmt.pct1(stage.top5Share * 100)}%</div>
-        <div class="ksj-muted">Top5占比表示前五国家合作量合计占阶段总量的比例，数值越高，头部集中度越高。</div>
+        <div class="ksj-muted">Top5占比表示前五个国家的合计份额。数值越高，头部集中度越高。</div>
         <div class="ksj-country-grid">
           ${countryStatHTML('Top3占比', `${fmt.pct1(stage.top3Share * 100)}%`)}
           ${countryStatHTML('Top5占比', `${fmt.pct1(stage.top5Share * 100)}%`)}
@@ -3033,9 +3022,9 @@
         <div class="ksj-bullet-panel">
           <div class="ksj-bullet-title">指标说明</div>
           <ul class="ksj-bullet-list">
-            <li>气泡面积表示国家阶段合作量，面积越大，贡献越高。</li>
-            <li>若大气泡集中于少数国家，说明头部集中度较高。</li>
-            <li>结合Top3/Top5占比判断头部集中程度。</li>
+            <li>气泡面积表示国家阶段合作量。气泡越大，贡献越高。</li>
+            <li>如果大气泡集中在少数国家，说明头部集中度较高。</li>
+            <li>可结合 Top3 和 Top5 占比判断头部集中程度。</li>
           </ul>
         </div>
       `);
@@ -3063,14 +3052,14 @@
       <div class="ksj-country-grid">
         ${countryStatHTML('阶段合作量', fmt.int(value))}
         ${countryStatHTML('阶段份额', `${fmt.pct1(share * 100)}%`)}
-        ${countryStatHTML('累加顺序', `第 ${order} 个`)}
+        ${countryStatHTML('累计顺序', `第 ${order} 个`)}
         ${countryStatHTML('累计合作比例', `${fmt.pct1(cumulative * 100)}%`)}
       </div>
       <div class="ksj-bullet-panel">
         <div class="ksj-bullet-title">结构说明</div>
         <ul class="ksj-bullet-list">
-          <li>阶段份额=该国阶段合作量÷样本国家阶段总量，用于衡量贡献权重。</li>
-          <li>份额较高的国家会明显影响Lorenz曲线后段走势。</li>
+          <li>阶段份额 = 该国阶段合作量 ÷ 样本国家阶段总量，用于衡量贡献权重。</li>
+          <li>份额较高的国家会明显影响 Lorenz 曲线后段走势。</li>
           <li>因此，该国对集中度判断具有较高解释价值。</li>
         </ul>
       </div>
@@ -3081,11 +3070,20 @@
     return `<div class="ksj-country-stat"><span>${label}</span><b>${value}</b></div>`;
   }
 
+  function typeDefinition(type) {
+    return {
+      core: '核心国家指后期排名前3，或后期合作份额≥13%的国家。',
+      middle: '稳定国家：未进入核心，但后期排名前8，或后期合作份额≥7%。',
+      chaser: '追赶国家：未进入核心或稳定范围，但增长率高于各国中位数，且新增合作量为正。',
+      tail: '长尾国家指不满足以上条件，未满足核心、稳定、追赶条件，合作规模或增量较小的国家。'
+    }[type] || '该类型用于说明国家在合作结构中的相对位置。';
+  }
+
   function countryNarrative(d) {
-    if (d.type === 'core') return '该国属于核心支撑国家。';
-    if (d.type === 'middle') return '该国保持稳定贡献。';
-    if (d.type === 'chaser') return '该国基期较低、后期增速较快。';
-    return '该国合作规模较小，属于长尾结构。';
+    if (d.type === 'core') return '该国是主要合作支撑。';
+    if (d.type === 'middle') return '该国是稳定贡献主体。';
+    if (d.type === 'chaser') return '该国后期增长较快，具有追赶特征。';
+    return '该国合作规模或新增贡献相对较小，属于长尾结构。';
   }
 
   function showCountryTooltip(event, d) {
